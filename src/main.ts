@@ -1,15 +1,29 @@
 import type {Color} from 'chess.js'
 import QRCode from 'qrcode'
-import {Board} from './board'
+import {Board, type BoardOptions, type BoardView} from './board'
 import {Game, other, replay} from './game'
 import {makeHash, newSecret, parseHash} from './link'
 import {Net} from './net'
 import {load, recent, save, type Saved} from './store'
 
 const app = document.querySelector<HTMLElement>('#app')!
-const relayOnly = new URLSearchParams(location.search).has('relay')
-const page = location.origin + location.pathname + (relayOnly ? '?relay' : '')
-let current: {net: Net; stop: AbortController} | null = null
+const query = new URLSearchParams(location.search)
+const relayOnly = query.has('relay')
+const flat = query.has('flat')
+const page = location.origin + location.pathname + (relayOnly ? '?relay' : flat ? '?flat' : '')
+
+/** 3D загружаем отдельно, чтобы меню открывалось сразу. */
+const makeBoard = async (o: BoardOptions): Promise<BoardView> => {
+  if (!flat)
+    try {
+      const {Board3D} = await import('./scene/board3d')
+      return new Board3D(o)
+    } catch (e) {
+      console.warn('3D недоступно, показываю плоскую доску', e)
+    }
+  return new Board(o)
+}
+let current: {net: Net; stop: AbortController; board: BoardView | null} | null = null
 
 const $ = <T extends HTMLElement>(s: string) => app.querySelector<T>(s)!
 
@@ -22,6 +36,7 @@ const setText = (s: string, text: string) => {
 const leave = () => {
   current?.stop.abort()
   void current?.net.close()
+  current?.board?.dispose()
   current = null
 }
 
@@ -82,14 +97,21 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
 
   app.innerHTML = `
     <section class="game">
-      <header><button id="back" aria-label="В меню">‹ Меню</button><div id="link" role="status"></div></header>
-      <div id="turn" role="status"></div>
-      <div id="slot"></div>
-      <div id="note" role="alert"></div>
-      <div id="invite">
-        <canvas id="qr" aria-label="QR-код приглашения"></canvas>
-        <p id="hint"></p>
-        <div class="row"><button class="primary" id="share">Отправить ссылку</button><button id="copy">Копировать</button></div>
+      <div id="top">
+        <header><button id="back" aria-label="В меню">‹ Меню</button><div id="link" role="status"></div></header>
+        <div id="turn" role="status"></div>
+      </div>
+      <div id="slot"><p id="loading">Открываю храм…</p></div>
+      <div id="bottom">
+        <div id="note" role="alert"></div>
+        <div id="invite">
+          <canvas id="qr" aria-label="QR-код приглашения"></canvas>
+          <div class="side">
+            <p id="hint"></p>
+            <button class="primary" id="share">Отправить ссылку</button>
+            <button id="copy">Копировать</button>
+          </div>
+        </div>
       </div>
     </section>`
 
@@ -110,13 +132,26 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     onChange: () => status()
   })
   const canMove = () => !game.over && game.turn === me && !net.seatTaken && !conflict
-  const board = new Board(game, me, canMove, uci => {
+  const onMove = (uci: string) => {
     if (!game.move(uci)) return
     persist()
     net.push()
     update()
+  }
+  const session: NonNullable<typeof current> = {net, stop, board: null}
+  void makeBoard({game, me, canMove, onMove}).then(board => {
+    if (signal.aborted) return board.dispose()
+    session.board = board
+    $('#slot').replaceChildren(board.el)
+    $('.game').classList.toggle('full', !!board.setInsets)
+    if (import.meta.env.DEV) Object.assign(window, {board, game})
+    // Доска занимает весь экран и держится между панелями интерфейса.
+    const panels = new ResizeObserver(() => board.setInsets?.($('#top').offsetHeight, $('#bottom').offsetHeight))
+    panels.observe($('#top'))
+    panels.observe($('#bottom'))
+    signal.addEventListener('abort', () => panels.disconnect())
+    update()
   })
-  $('#slot').append(board.el)
 
   function status() {
     if (signal.aborted) return
@@ -150,7 +185,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     }
   }
   function update() {
-    board.render()
+    session.board?.render()
     status()
   }
 
@@ -184,7 +219,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   window.addEventListener('online', () => void net.restart(), {signal})
   window.addEventListener('pagehide', () => net.goodbye(), {signal})
 
-  current = {net, stop}
+  current = session
   update()
 }
 
