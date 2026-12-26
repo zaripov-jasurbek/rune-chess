@@ -43,6 +43,10 @@ export class Game {
     return this.#chess.isCheck()
   }
 
+  get lastMove(): Move | undefined {
+    return this.#chess.history({verbose: true}).at(-1)
+  }
+
   pieces() {
     return this.#chess.board().flat().filter(p => p !== null)
   }

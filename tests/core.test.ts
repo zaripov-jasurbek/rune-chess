@@ -3,6 +3,7 @@ import {describe, expect, it} from 'vitest'
 import {Game, replay} from '../src/game'
 import {makeHash, newSecret, packMoves, parseHash, unpackMoves} from '../src/link'
 import {makeCipher} from '../src/relay'
+import {resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
 const MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4']
 
@@ -70,5 +71,23 @@ describe('шифрование', () => {
     expect(await (await makeCipher(s)).open(text)).toEqual({moves: MATE})
     expect(await (await makeCipher(newSecret())).open(text)).toBeNull()
     expect(await a.open('мусор')).toBeNull()
+  })
+})
+
+describe('касание', () => {
+  it('клетка и координаты совпадают в обе стороны', () => {
+    for (const f of 'abcdefgh') for (let r = 1; r <= 8; r++) {
+      const sq = `${f}${r}` as 'a1'
+      expect(xzToSquare(...squareToXZ(sq))).toBe(sq)
+    }
+    expect(xzToSquare(4.2, 0)).toBeNull()
+  })
+  it('выбирает разумную клетку, когда статуя закрывает соседнюю', () => {
+    const mine = (s: string) => s === 'e1' || s === 'e2'
+    const none = new Set<'a1'>()
+    expect(resolveTap('e2', 'e1', none, mine)).toBe('e1')
+    expect(resolveTap('e3', 'e2', new Set(['e3'] as const), mine)).toBe('e3')
+    expect(resolveTap('d8', 'd7', new Set(['d7'] as const), mine)).toBe('d7')
+    expect(resolveTap('a5', null, none, mine)).toBe('a5')
   })
 })
