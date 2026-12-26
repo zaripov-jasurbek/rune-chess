@@ -3,6 +3,7 @@ import {describe, expect, it} from 'vitest'
 import {Game, replay} from '../src/game'
 import {makeHash, newSecret, packMoves, parseHash, unpackMoves} from '../src/link'
 import {makeCipher} from '../src/relay'
+import {attack, turnTo, walk} from '../src/scene/acts'
 import {resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
 const MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4']
@@ -89,5 +90,39 @@ describe('касание', () => {
     expect(resolveTap('e3', 'e2', new Set(['e3'] as const), mine)).toBe('e3')
     expect(resolveTap('d8', 'd7', new Set(['d7'] as const), mine)).toBe('d7')
     expect(resolveTap('a5', null, none, mine)).toBe('a5')
+  })
+})
+
+describe('сцены ходов', () => {
+  const types = ['p', 'n', 'b', 'r', 'q', 'k'] as const
+  const ways = [[0, 1], [0, -1], [1, 0], [2, 2], [-7, 7], [1, -2], [0, 7]] as const
+  const rest = Math.PI + 1.15
+  const start = [0.5, -0.5] as const
+
+  it('фигура начинает со своей клетки и ровно встаёт на новую', () => {
+    for (const type of types) for (const [dx, dz] of ways) {
+      const to = [start[0] + dx, start[1] + dz] as const
+      const way = {type, from: start, to, y0: 0.16, face: Math.PI, rest}
+      for (const act of [walk(way), walk({...way, bow: 0.8}), attack({...way, at: to})]) {
+        const a = act.pose(0)
+        expect([a.x, a.y, a.z]).toEqual([start[0], expect.closeTo(0.16, 1), start[1]])
+        const b = act.pose(act.time)
+        for (const [key, want] of Object.entries({x: to[0], y: 0, z: to[1], pitch: 0, roll: 0, lean: 0, twist: 0, arm: 0, glow: 1}))
+          expect(b[key as 'x'], `${type} ${dx},${dz} ${key}`).toBeCloseTo(want, 1)
+        expect(turnTo(rest, b.yaw)).toBeCloseTo(0, 5)
+      }
+    }
+  })
+  it('враг раскалывается один раз, до того как на клетку встали', () => {
+    for (const type of types) for (const [dx, dz] of ways) {
+      const at = [start[0] + dx, start[1] + dz] as const
+      const act = attack({type, from: start, to: at, at, y0: 0, rest})
+      const hits = act.cues.filter(c => c.cue === 'hit')
+      expect(hits).toHaveLength(1)
+      const p = act.pose(hits[0]!.at)
+      expect(Math.hypot(p.x - at[0], p.z - at[1]) + p.y, type).toBeGreaterThan(0.5)
+      expect(act.time).toBeLessThan(3.6)
+      expect(act.cues.map(c => c.at)).toEqual(act.cues.map(c => c.at).sort((a, b) => a - b))
+    }
   })
 })

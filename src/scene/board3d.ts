@@ -1,4 +1,4 @@
-import type {Move, Square} from 'chess.js'
+import type {Color, Move, Square} from 'chess.js'
 import * as THREE from 'three'
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js'
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js'
@@ -6,9 +6,12 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js'
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type {BoardOptions, BoardView} from '../board'
 import {askPromotion} from '../promo'
+import {type Act, attack, type Cue, walk} from './acts'
 import {loadFigures} from './figure'
+import {Particles} from './particles'
 import {resolveTap, squareToXZ, xzToSquare} from './pick'
-import {SIZE, Statue, StatueFactory} from './statues'
+import {Debris} from './shatter'
+import {LOOK, SIZE, Statue, StatueFactory} from './statues'
 import {Temple} from './temple'
 
 type Tween = {t: number; time: number; step: (k: number) => void; end?: () => void}
@@ -33,9 +36,12 @@ export class Board3D implements BoardView {
   #marks = new THREE.Group()
   #markMat: Record<Mark, THREE.MeshBasicMaterial>
   #markGeo = new THREE.PlaneGeometry(0.98, 0.98).rotateX(-Math.PI / 2)
-  #dust: THREE.Points
-  #dustV = new Float32Array(240 * 4)
-  #dustNext = 0
+  #dust = new Particles({count: 320, color: 0xa8967a, size: 0.26, opacity: 0.32, gravity: 0.5})
+  #sparks = new Particles({count: 480, size: 0.13, opacity: 1, gravity: 4, glow: true})
+  #sparkColor = {w: new THREE.Color(LOOK.w.rune).multiplyScalar(2.2), b: new THREE.Color(LOOK.b.rune).multiplyScalar(2.2)}
+  #debris = new Debris()
+  /** Кольцо от удара, одно на всю доску */
+  #wave: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
   #selected: Square | null = null
   #shown: readonly string[] = []
   #raf = 0
@@ -85,8 +91,10 @@ export class Board3D implements BoardView {
       select: mat(slab, 0xffb43a, 0.6), move: mat(dot, 0xffd890, 0.7), capture: mat(ring, 0xff5a2a, 1.5),
       last: mat(slab, 0x8d7a4a, 0.55), check: mat(slab, 0xff2412, 1.2)
     }
-    this.#dust = this.#makeDust()
-    this.#scene.add(this.#dust)
+    this.#wave = new THREE.Mesh(this.#markGeo, mat(ring, 0xffffff, 1))
+    this.#wave.renderOrder = 2
+    this.#wave.visible = false
+    this.#scene.add(this.#wave, this.#dust.points, this.#sparks.points, this.#debris.root)
 
     const target = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4})
     this.#composer = new EffectComposer(r, target)
@@ -102,6 +110,7 @@ export class Board3D implements BoardView {
     this.#input()
     this.#resize = new ResizeObserver(() => this.#layout())
     this.#resize.observe(this.el)
+    this.#warm()
     this.#raf = requestAnimationFrame(this.#frame)
   }
 
@@ -170,7 +179,7 @@ export class Board3D implements BoardView {
 
   #frame = (now: number) => {
     this.#raf = requestAnimationFrame(this.#frame)
-    const busy = this.#tweens.size > 0 || this.#yaw !== 0 || this.#shake > 0
+    const busy = this.#tweens.size > 0 || this.#yaw !== 0 || this.#shake > 0 || this.#debris.alive
     const gap = now - this.#last
     // В покое хватает 30 кадров: телефон меньше греется.
     if (!busy && gap < 30) return
@@ -189,12 +198,14 @@ export class Board3D implements BoardView {
         t.end?.()
       }
     }
-    if (this.#tweens.size) this.#renderer.shadowMap.needsUpdate = true
+    if (this.#tweens.size || this.#debris.alive) this.#renderer.shadowMap.needsUpdate = true
+    this.#debris.update(dt)
     for (const s of this.#statues.values()) s.update(this.#time)
     for (const s of this.#dying) s.update(this.#time)
     this.#markMat.capture.opacity = 0.75 + 0.25 * Math.sin(this.#time * 5)
     this.#temple.update(this.#time, dt)
-    this.#moveDust(dt)
+    this.#dust.update(dt)
+    this.#sparks.update(dt)
     if (!this.#dragging && this.#yaw) {
       this.#yaw *= Math.exp(-dt * 5)
       if (Math.abs(this.#yaw) < 0.002) this.#yaw = 0
@@ -231,6 +242,8 @@ export class Board3D implements BoardView {
     }
     this.#statues.clear()
     this.#dying.clear()
+    this.#debris.clear()
+    this.#wave.visible = false
     for (const p of this.o.game.pieces()) {
       const s = this.#factory.make(p.type, p.color)
       this.#stand(s, p.square)
@@ -273,71 +286,121 @@ export class Board3D implements BoardView {
     this.#tweens.add({t: 0, time: this.#calm ? 0.12 : time, step, end})
   }
 
-  #slide(from: Square, to: Square, hop: boolean, end?: () => void) {
-    const s = this.#statues.get(from)
-    if (!s) return
-    this.#statues.delete(from)
-    this.#statues.set(to, s)
-    const [x0, z0] = squareToXZ(from)
-    const [x1, z1] = squareToXZ(to)
-    const y0 = s.root.position.y
-    const dist = Math.hypot(x1 - x0, z1 - z0)
-    const g0 = s.glow
-    this.#tween(0.45 + dist * 0.09, k => {
-      const e = ease(k)
-      s.root.position.set(
-        x0 + (x1 - x0) * e, y0 * (1 - e) + Math.sin(Math.PI * k) * (hop ? 1.5 : 0.06), z0 + (z1 - z0) * e)
-      s.glow = g0 + (2.6 - g0) * Math.sin(Math.PI * k) + (1 - g0) * k
+  /** Играет сцену хода: позы идут по времени, события срабатывают по одному разу. */
+  #perform(s: Statue, act: Act, on: (cue: Cue, x: number, z: number) => void, end: () => void, victim?: Statue) {
+    let done = 0
+    let last = -1
+    let trail = 0
+    const color = this.#sparkColor[s.color]
+    const home = victim?.root.position.clone()
+    this.#tween(act.time, k => {
+      const t = k * act.time
+      const p = act.pose(t)
+      s.pose(p)
+      if (victim && home && act.victim && this.#dying.has(victim)) {
+        const v = act.victim(t)
+        victim.pose({
+          x: home.x + Math.sin(t * 71) * v.shiver, y: v.y, z: home.z + Math.sin(t * 83) * v.shiver,
+          yaw: victim.yaw, pitch: 0, roll: 0, twist: 0, arm: 0, lean: v.lean, glow: v.glow
+        })
+      }
+      // Искры и пыль сыплются равномерно, сколько бы кадров ни было
+      trail += Math.min(0.05, last < 0 ? 0 : t - last)
+      last = t
+      const from = act.sparks?.(t)
+      for (; trail > 0.012; trail -= 0.012) {
+        if (from) this.#spark(from[0], from[1], from[2], from[3], 0.5, color)
+        else if (act.grinds && Math.random() < 0.5) this.#puff(p.x, p.z, 1)
+      }
+      for (; done < act.cues.length && t >= act.cues[done]!.at; done++) on(act.cues[done]!.cue, p.x, p.z)
     }, () => {
-      s.glow = 1
-      this.#puff(x1, z1, 26)
-      this.#shake = this.#calm ? 0 : hop ? 1 : 0.7
-      end?.()
+      s.relax()
+      end()
     })
   }
 
-  #animate(m: Move) {
-    const victimAt = m.isEnPassant() ? ((m.to[0]! + m.from[1]!) as Square) : m.to
-    const victim = m.captured ? this.#statues.get(victimAt) : undefined
+  #move(from: Square, to: Square, bow = 0, end?: () => void, victimAt?: Square) {
+    const s = this.#statues.get(from)
+    if (!s) return
+    const victim = victimAt && this.#statues.get(victimAt)
     if (victim) {
       this.#statues.delete(victimAt)
       this.#dying.add(victim)
-      // Временная сцена: руны гаснут, статуя оседает в пыль. Бои появятся на третьем этапе.
-      const [x, z] = squareToXZ(victimAt)
-      let puffed = false
-      this.#tween(0.95, k => {
-        victim.glow = k < 0.25 ? 1 + k * 10 : Math.max(0, 3.5 * (1 - (k - 0.25) * 4))
-        const f = Math.max(0, (k - 0.4) / 0.6)
-        if (f && !puffed) {
-          puffed = true
-          this.#puff(x, z, 60)
-        }
-        victim.root.position.y = -f * f * 1.75
-        victim.root.rotation.z = f * 0.35
-      }, () => {
-        this.#dying.delete(victim)
-        this.#scene.remove(victim.root)
-        victim.dispose()
-      })
     }
-    this.#slide(m.from, m.to, m.piece === 'n', () => {
+    this.#statues.delete(from)
+    this.#statues.set(to, s)
+    const way = {type: s.type, from: squareToXZ(from), to: squareToXZ(to), y0: s.root.position.y, face: s.face, rest: s.yaw, bow}
+    const act = victim ? attack({...way, at: squareToXZ(victimAt)}) : walk(way)
+    const [x1, z1] = way.to
+    const finish = () => {
+      s.root.position.set(x1, 0, z1)
+      end?.()
+      this.#paint()
+    }
+    if (this.#calm) {
+      // Просили меньше движения: только короткий сдвиг, без боя
+      this.#tween(0.12, k => s.root.position.set(way.from[0] + (x1 - way.from[0]) * k, 0, way.from[1] + (z1 - way.from[1]) * k), () => {
+        if (victim) this.#remove(victim)
+        s.glow = 1
+        finish()
+      })
+      return
+    }
+    const heavy = s.type === 'r' || s.type === 'k' || s.type === 'n'
+    this.#perform(s, act, (cue, x, z) => {
+      if (cue === 'hit') {
+        if (victim) this.#smash(victim, act.force ?? {x: 0, z: 0, up: 2}, s.color)
+        return
+      }
+      this.#puff(x, z, cue === 'slam' ? 26 : 8)
+      this.#shake = Math.max(this.#shake, cue === 'slam' ? (heavy ? 1 : 0.7) : 0.3)
+    }, finish, victim)
+  }
+
+  /** Удар достиг цели: статуя раскалывается, руны вспыхивают и гаснут. */
+  #smash(victim: Statue, force: {x: number; z: number; up: number}, by: Color) {
+    const {x, y, z} = victim.root.position
+    this.#debris.burst(this.#factory.chunks(victim.type), victim.stone, victim.root, force)
+    this.#remove(victim)
+    this.#spark(x, y + 0.6, z, 70, 3.2, this.#sparkColor[by])
+    this.#spark(x, y + 0.3, z, 45, 2.4, this.#sparkColor[victim.color])
+    this.#puff(x, z, 80)
+    this.#shake = 1.7
+    const wave = this.#wave
+    wave.position.set(x, 0.03, z)
+    wave.material.color.copy(this.#sparkColor[by])
+    wave.visible = true
+    this.#tween(0.45, k => {
+      wave.scale.setScalar(0.5 + 1.7 * (1 - (1 - k) ** 2))
+      wave.material.opacity = 0.45 * (1 - k) ** 2
+    }, () => { wave.visible = false })
+  }
+  #remove(s: Statue) {
+    this.#dying.delete(s)
+    this.#scene.remove(s.root)
+    s.dispose()
+  }
+
+  #animate(m: Move) {
+    const victimAt = m.isEnPassant() ? ((m.to[0]! + m.from[1]!) as Square) : m.captured ? m.to : undefined
+    // При рокировке ладья обходит короля по краю доски, чтобы статуи не прошли друг сквозь друга
+    const castle = m.isKingsideCastle() ? 'hf' : m.isQueensideCastle() ? 'ad' : ''
+    const out = m.color === 'w' ? 1 : -1
+    if (castle) this.#move(`${castle[0]}${m.from[1]}` as Square, `${castle[1]}${m.from[1]}` as Square, 0.9 * out)
+    this.#move(m.from, m.to, castle ? -0.15 * out : 0, () => {
       if (!m.promotion) return
       const old = this.#statues.get(m.to)
-      if (old) {
-        this.#scene.remove(old.root)
-        old.dispose()
-      }
+      if (old) this.#remove(old)
       const s = this.#factory.make(m.promotion, m.color)
       this.#stand(s, m.to)
       this.#scene.add(s.root)
       this.#statues.set(m.to, s)
+      this.#spark(s.root.position.x, 0.3, s.root.position.z, 60, 2.4, this.#sparkColor[m.color])
       this.#tween(0.7, k => {
         s.root.scale.setScalar(SIZE * (0.2 + 0.8 * ease(k)))
         s.glow = 1 + 3 * (1 - k)
-      })
-    })
-    if (m.isKingsideCastle()) this.#slide(`h${m.from[1]}` as Square, `f${m.from[1]}` as Square, false)
-    if (m.isQueensideCastle()) this.#slide(`a${m.from[1]}` as Square, `d${m.from[1]}` as Square, false)
+      }, () => this.#paint())
+    }, victimAt)
   }
 
   #select(sq: Square | null) {
@@ -376,8 +439,10 @@ export class Board3D implements BoardView {
       add(this.#selected, 'select')
       for (const to of new Set(game.targets(this.#selected).map(m => m.to))) add(to, game.piece(to) ? 'capture' : 'move')
     }
+    // Шах загорается, когда ход доигран, а не до удара
+    const check = game.check && !this.#moving
     for (const [sq, s] of this.#statues) {
-      s.danger = game.check && s.type === 'k' && s.color === game.turn ? 1 : 0
+      s.danger = check && s.type === 'k' && s.color === game.turn ? 1 : 0
       if (s.danger) add(sq, 'check')
     }
   }
@@ -516,52 +581,45 @@ export class Board3D implements BoardView {
     return new THREE.CanvasTexture(c)
   }
 
-  #makeDust() {
-    const n = this.#dustV.length / 4
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-99), 3))
-    const c = document.createElement('canvas')
-    c.width = c.height = 32
-    const x = c.getContext('2d')!
-    const f = x.createRadialGradient(16, 16, 0, 16, 16, 16)
-    f.addColorStop(0, '#fff')
-    f.addColorStop(1, '#fff0')
-    x.fillStyle = f
-    x.fillRect(0, 0, 32, 32)
-    const p = new THREE.Points(g, new THREE.PointsMaterial({
-      map: new THREE.CanvasTexture(c), color: 0xa8967a, size: 0.26, transparent: true, opacity: 0.32, depthWrite: false
-    }))
-    p.frustumCulled = false
-    return p
-  }
   #puff(x: number, z: number, count: number) {
-    const p = this.#dust.geometry.getAttribute('position') as THREE.BufferAttribute
     for (let i = 0; i < count; i++) {
-      const j = this.#dustNext++ % p.count
       const a = Math.random() * 6.28
       const v = 0.4 + Math.random() * 1.1
-      p.setXYZ(j, x + Math.cos(a) * 0.3, 0.05, z + Math.sin(a) * 0.3)
-      this.#dustV.set([Math.cos(a) * v, 0.3 + Math.random() * 0.8, Math.sin(a) * v, 0.6 + Math.random() * 0.7], j * 4)
+      this.#dust.emit(x + Math.cos(a) * 0.3, 0.05, z + Math.sin(a) * 0.3, Math.cos(a) * v, 0.3 + Math.random() * 0.8, Math.sin(a) * v, 0.6 + Math.random() * 0.7)
     }
   }
-  #moveDust(dt: number) {
-    const p = this.#dust.geometry.getAttribute('position') as THREE.BufferAttribute
-    const v = this.#dustV
-    let alive = false
-    for (let i = 0; i < p.count; i++) {
-      const o = i * 4
-      if (v[o + 3]! <= 0) continue
-      alive = true
-      v[o + 3]! -= dt
-      const drag = Math.exp(-dt * 2.5)
-      v[o]! *= drag
-      v[o + 2]! *= drag
-      v[o + 1]! -= dt * 0.5
-      if (v[o + 3]! <= 0) p.setY(i, -99)
-      else p.setXYZ(i, p.getX(i) + v[o]! * dt, Math.max(0.03, p.getY(i) + v[o + 1]! * dt), p.getZ(i) + v[o + 2]! * dt)
+  #spark(x: number, y: number, z: number, count: number, speed: number, color: THREE.Color) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * 6.28
+      const up = Math.random() * 1.6 - 0.4
+      const v = speed * (0.4 + Math.random() * 0.9)
+      const r = 0.12
+      this.#sparks.emit(x + Math.cos(a) * r, y + up * r, z + Math.sin(a) * r, Math.cos(a) * v, up * v, Math.sin(a) * v, 0.3 + Math.random() * 0.6, color)
     }
-    this.#dust.visible = alive
-    if (alive) p.needsUpdate = true
+  }
+
+  /** Первый удар не должен запинаться: шейдеры и куски готовим заранее, по одному виду за раз. */
+  #warmed: Statue | null = null
+  #warm() {
+    const s = (this.#warmed = this.#factory.make('p', 'w'))
+    s.pose({x: 0, y: -60, z: 0, yaw: 0, pitch: 0, roll: 0, lean: 0, twist: 0, arm: 0, glow: 0})
+    s.root.traverse(o => { o.frustumCulled = false })
+    this.#scene.add(s.root)
+    // По одной точке далеко за краем зала
+    for (const p of [this.#dust, this.#sparks]) p.emit(99, 0, 0, 0, 0, 0, 0.5)
+    const types = ['p', 'n', 'b', 'r', 'q'] as const
+    let i = 0
+    const next = () => {
+      if (this.#abort.signal.aborted) return
+      if (!i) {
+        // Первый кадр рисует тени ещё без света, поэтому шейдер тени собираем ещё раз
+        s.root.traverse(o => { if (o.customDepthMaterial) o.customDepthMaterial.needsUpdate = true })
+        this.#renderer.shadowMap.needsUpdate = true
+      } else s.root.visible = false // не удаляем: пока материал жив, шейдер не собирается заново на каждом ходу
+      this.#factory.chunks(types[i++]!)
+      if (i < types.length) setTimeout(next, 120)
+    }
+    setTimeout(next, 600)
   }
 
   dispose() {
@@ -569,6 +627,7 @@ export class Board3D implements BoardView {
     this.#abort.abort()
     this.#resize.disconnect()
     this.#tweens.clear()
+    this.#warmed?.dispose()
     for (const s of [...this.#statues.values(), ...this.#dying]) s.dispose()
     this.#factory.dispose()
     this.#scene.traverse(o => {
@@ -583,6 +642,7 @@ export class Board3D implements BoardView {
       m.map?.dispose()
       m.dispose()
     }
+    this.#wave.material.dispose()
     this.#bloom.dispose()
     this.#composer.dispose()
     this.#renderer.dispose()

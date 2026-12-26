@@ -99,6 +99,7 @@ const figure = S.join(S.near(0, 2.3, 0.1, 2, legs), S.near(0, 3, -0.15, 1.3, ski
 
 export default {
   name: 'p',
+  arm: {tool: sword, limb: rightArm, from: E1, grow: [0.5, 1.0]},
   clay: S.join(pedestal(RADIUS), S.rough(figure, (x, y, z) => 0.02 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
   lo: [-2.7, -0.1, -2.7], hi: [2.7, 6.7, 2.7], triangles: 90000, far: 8000
 }

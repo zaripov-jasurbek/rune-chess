@@ -19,6 +19,7 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
   const pos = new Float32Array(n * 3)
   const nor = new Int8Array(n * 3)
   const ao = new Uint8Array(n * 2)
+  const arm = new Uint8Array(n)
   for (let i = 0; i < n; i++) {
     for (let c = 0; c < 3; c++) {
       // Глина смотрит в +z, на доске белые смотрят в -z
@@ -29,11 +30,13 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
     }
     ao[i * 2] = v.getUint8(i * 12 + 9)
     ao[i * 2 + 1] = v.getUint8(i * 12 + 10)
+    arm[i] = v.getUint8(i * 12 + 11)
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true))
   g.setAttribute('aAo', new THREE.BufferAttribute(ao, 2, true))
+  g.setAttribute('aArm', new THREE.BufferAttribute(arm, 1, true))
   const wide = new Uint32Array(idx.buffer)
   g.setIndex(new THREE.BufferAttribute(n > 65535 ? wide : new Uint16Array(wide), 1))
   return g

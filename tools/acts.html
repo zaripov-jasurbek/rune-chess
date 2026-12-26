@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>Просмотр ходов</title>
+<style>html,body{margin:0;background:#000;overflow:hidden;color:#ccc;font:16px sans-serif}.board3d{position:absolute;width:1800px;height:1500px;visibility:hidden}</style>
+<canvas id="s"></canvas>
+<script type="module">
+// Раскадровка хода: /tools/acts.html?moves=e2e4,d7d5,e4d5&t=0.3,0.6,0.9&zoom=1&at=dx,dy
+// Последний ход в moves играется, t это секунды от его начала. &me=b смотреть за чёрных.
+import {Board3D} from '/src/scene/board3d.ts'
+import {Game} from '/src/game.ts'
+const q = new URLSearchParams(location.search)
+const moves = q.get('moves').split(',')
+const uci = moves.pop()
+const times = q.get('t').split(',').map(Number)
+const zoom = Number(q.get('zoom') ?? 1)
+const [dx, dy] = (q.get('at') ?? '0,0').split(',').map(Number)
+
+// Время идёт только по нашей команде
+let frame, now = 1000
+window.requestAnimationFrame = f => { frame = f; return 1 }
+const tick = ms => { now += ms; const f = frame; f(now) }
+
+const game = new Game(moves)
+const board = await Board3D.open({game, me: q.get('me') ?? 'w', canMove: () => true, onMove() {}})
+document.body.append(board.el)
+await new Promise(r => setTimeout(r, 1800)) // размер и подготовка кусков
+for (let i = 0; i < 4; i++) tick(33)
+if (!game.move(uci)) throw new Error('Ход не по правилам')
+board.render()
+
+const sheet = document.querySelector('#s'), g = sheet.getContext('2d')
+sheet.width = innerWidth; sheet.height = innerHeight
+const cols = Math.min(4, times.length), rows = Math.ceil(times.length / cols)
+const w = innerWidth / cols, h = innerHeight / rows
+const view = board.el.querySelector('canvas'), box = view.getBoundingClientRect(), k = view.width / box.width
+const [px, py] = board.where(uci.slice(2, 4), 0.6)
+const slow = []
+let t = 0
+times.forEach((until, i) => {
+  while (t < until - 1e-6) {
+    const d = Math.min(1 / 60, until - t), from = performance.now()
+    tick(Math.max(d * 1000, 0.01))
+    if (performance.now() - from > 25) slow.push(`${t.toFixed(2)} с: ${Math.round(performance.now() - from)} мс`)
+    t += d
+  }
+  const X = (i % cols) * w, Y = Math.floor(i / cols) * h, sw = (w / zoom) * k, sh = (h / zoom) * k
+  g.drawImage(view, (px - box.left + dx) * k - sw / 2, (py - box.top + dy) * k - sh / 2, sw, sh, X, Y, w - 2, h - 2)
+  g.fillStyle = '#fff'; g.font = '16px sans-serif'; g.fillText(until.toFixed(2), X + 6, Y + 18)
+})
+Object.assign(window, {board, game, tick})
+window.report = {slow, stats: board.stats}
+document.title = 'готово'
+</script>

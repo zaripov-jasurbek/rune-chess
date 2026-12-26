@@ -27,10 +27,59 @@ export type StoneOptions = {
   world?: boolean
   /** Затенение щелей и кривизна, посчитанные при лепке (атрибут aAo) */
   ao?: boolean
+  /** Гнущийся камень: для фигуры, которая сейчас ходит или бьёт */
+  bend?: Bend
+}
+
+/** Поза тела: pose = наклон вперёд, поворот плеч, подъём руки; joint = высота и глубина плеча */
+export type Bend = {pose: {value: THREE.Vector3}; joint: {value: THREE.Vector2}}
+
+const BEND_VERT = /* glsl */ `
+attribute float aArm; uniform vec3 uPose; uniform vec2 uJoint; varying vec3 vRest, vBent;
+// a > 0: то, что впереди (-z), поднимается
+vec3 raise(vec3 v, float a){ float c = cos(a), s = sin(a); return vec3(v.x, v.y * c - v.z * s, v.z * c + v.y * s); }
+// solid: 1 для точки, 0 для нормали. Постамент (вес 0) не гнётся.
+vec3 bend(vec3 v, float solid){
+  float w = max(smoothstep(.2, .75, position.y), aArm);
+  vec3 joint = vec3(0., uJoint) * solid, hip = vec3(0., .2, 0.) * solid;
+  v = raise(v - joint, uPose.z * aArm) + joint - hip;
+  float c = cos(uPose.y * w), s = sin(uPose.y * w);
+  v = vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
+  return raise(v, -uPose.x * w) + hip;
+}`
+// Рука и меч вылеплены заодно с телом. Растянутые между ними треугольники не рисуем.
+const BEND_FRAG = /* glsl */ `
+{
+  vec3 bx = dFdx(vBent), by = dFdy(vBent), rx = dFdx(vRest), ry = dFdy(vRest);
+  if (dot(bx, bx) > 6. * dot(rx, rx) + 1e-12 || dot(by, by) > 6. * dot(ry, ry) + 1e-12) discard;
+}`
+
+const addBend = (m: THREE.Material, {pose, joint}: Bend) => {
+  const inner = m.onBeforeCompile
+  m.onBeforeCompile = (s, r) => {
+    inner.call(m, s, r)
+    s.uniforms.uPose = pose
+    s.uniforms.uJoint = joint
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>\n${BEND_VERT}`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = bend(objectNormal, 0.);')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; transformed = vBent = bend(transformed, 1.);')
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRest, vBent;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${BEND_FRAG}`)
+  }
+}
+
+/** Тень гнущейся фигуры: тот же изгиб, что у самого камня */
+export const bendShadow = (b: Bend) => {
+  const m = new THREE.MeshDepthMaterial({side: THREE.DoubleSide})
+  addBend(m, b)
+  m.customProgramCacheKey = () => 'bendShadow'
+  return m
 }
 
 /** Старый камень: пятна, рельеф и трещины считаются в шейдере, без загрузки текстур. */
-export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false}: StoneOptions) => {
+export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, bend}: StoneOptions) => {
   const m = new THREE.MeshStandardMaterial({color, roughness, metalness: 0.04})
   m.onBeforeCompile = s => {
     s.uniforms.uCrack = {value: crack}
@@ -85,7 +134,11 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         material.roughness = min(1., sqrt(material.roughness * material.roughness + min(.8, 2. * (dot(nvx, nvx) + dot(nvy, nvy)))));`)
     }
   }
-  m.customProgramCacheKey = () => `stone${world}${ao}`
+  if (bend) {
+    addBend(m, bend)
+    m.side = THREE.DoubleSide // за отведённой рукой видно нутро статуи
+  }
+  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}`
   return m
 }
 

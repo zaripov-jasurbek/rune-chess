@@ -132,6 +132,7 @@ const figure = S.join(
 
 export default {
   name: 'k',
+  arm: {tool: S.join(hands, sword), limb: arms, from: A, grow: [0.75, 1.5]},
   // Лёгкая неровность старого камня поверх всего
   clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.022 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
   lo: [-2.7, -0.1, -2.7], hi: [2.7, 10.4, 2.7], triangles: 240000

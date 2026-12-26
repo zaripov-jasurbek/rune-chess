@@ -8,7 +8,7 @@ const FAR = 20000
 const sizes = {[fig.name]: fig.triangles, [fig.name + '-far']: fig.far ?? FAR}
 const meshes = await build(name, {lo: fig.lo, hi: fig.hi, counts: Object.values(sizes), h: Number(step)})
 Object.keys(sizes).forEach((file, i) => {
-  const data = encode(meshes[i])
+  const data = encode(meshes[i], fig.arm)
   writeFileSync(new URL(`../../public/figures/${file}.bin`, import.meta.url), data)
   console.log(file, meshes[i].info, `${(data.length / 1024) | 0} КБ`)
 })

@@ -166,6 +166,7 @@ const figure = S.join(
 
 export default {
   name: 'n',
+  arm: {tool: axe, limb: rightArm, from: [0.8, 6.02, RZ], grow: [0.35, 0.75]},
   clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.016 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
   lo: [-2.7, -0.1, -2.7], hi: [2.7, 8.7, 2.7], triangles: 240000
 }

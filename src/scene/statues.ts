@@ -1,8 +1,10 @@
 import type {Color, PieceSymbol} from 'chess.js'
 import * as THREE from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
+import type {Pose} from './acts'
 import {CLAY} from './figure'
-import {runeMaterial, runeTexture, stone} from './stone'
+import {type Chunk, shatter} from './shatter'
+import {type Bend, bendShadow, runeMaterial, runeTexture, stone, type StoneOptions} from './stone'
 
 type Pt = readonly [r: number, y: number]
 type G = THREE.BufferGeometry
@@ -199,6 +201,9 @@ export const LOOK = {
   w: {stone: 0xbb9a63, rune: 0xff8a14},
   b: {stone: 0x3b4560, rune: 0x2f9bff}
 } as const
+/** Плечо, вокруг которого движется рука с оружием, размеры из tools/sculpt: [высота, вперёд] */
+const JOINT: Partial<Record<PieceSymbol, [number, number]>> = {k: [6.85, 0], q: [6.62, 0], b: [6.4, 0], n: [6.02, -0.42], p: [4.5, -0.05]}
+
 const DANGER = new THREE.Color(0xff2a12)
 
 /** Одна фигура: каменное тело и светящиеся руны с собственной яркостью. */
@@ -210,17 +215,57 @@ export class Statue {
   readonly phase = Math.random() * 6.28
   #rune: THREE.MeshBasicMaterial
   #base: THREE.Color
+  #body: THREE.Mesh
+  #bend: Bend | null = null
+  /** Угол покоя: соперники смотрят друг на друга, коня чуть разворачиваем, чтобы был виден профиль. */
+  readonly yaw: number
 
-  constructor(readonly type: PieceSymbol, readonly color: Color, shape: Shape, body: THREE.Material, rune: THREE.MeshBasicMaterial) {
-    const mesh = new THREE.Mesh(shape.body, body)
+  constructor(
+    readonly type: PieceSymbol, readonly color: Color, shape: Shape,
+    readonly stone: THREE.Material, private look: StoneOptions, rune: THREE.MeshBasicMaterial
+  ) {
+    const mesh = (this.#body = new THREE.Mesh(shape.body, stone))
     mesh.castShadow = mesh.receiveShadow = true
     this.#rune = rune.clone()
     this.#base = rune.color.clone()
     const runes = new THREE.Mesh(shape.runes, this.#rune)
     this.root.add(mesh, runes)
     this.root.scale.setScalar(SIZE)
-    // Соперники смотрят друг на друга; коня чуть разворачиваем, чтобы был виден профиль.
-    this.root.rotation.y = (color === 'w' ? 0 : Math.PI) + (type === 'n' ? 1.15 : 0)
+    this.root.rotation.order = 'YXZ'
+    this.root.rotation.y = this.yaw = this.face + (type === 'n' ? 1.15 : 0)
+  }
+  /** Куда смотрит вражеская сторона */
+  get face() {
+    return this.color === 'w' ? 0 : Math.PI
+  }
+
+  /** Ставит позу. На время движения камень подменяется гнущимся. */
+  pose(p: Pose) {
+    if (!this.#bend) {
+      const [y, z] = JOINT[this.type] ?? [0, 0]
+      this.#bend = {pose: {value: new THREE.Vector3()}, joint: {value: new THREE.Vector2(y * CLAY, -z * CLAY)}}
+      this.#body.material = stone({...this.look, bend: this.#bend})
+      this.#body.customDepthMaterial = bendShadow(this.#bend)
+    }
+    this.#bend.pose.value.set(p.lean, p.twist, p.arm)
+    // Наклон идёт через край постамента, он не должен уходить в плиту
+    const edge = 0.33 * SIZE * (Math.abs(Math.sin(p.pitch)) + Math.abs(Math.sin(p.roll)))
+    this.root.position.set(p.x, p.y + edge, p.z)
+    this.root.rotation.set(-p.pitch, p.yaw, -p.roll)
+    this.glow = p.glow
+  }
+  /** Движение закончено: обычный камень, ровная стойка */
+  relax() {
+    if (this.#bend) {
+      ;(this.#body.material as THREE.Material).dispose()
+      this.#body.customDepthMaterial?.dispose()
+      this.#body.customDepthMaterial = undefined
+      this.#body.material = this.stone
+      this.#bend = null
+    }
+    this.root.position.y = 0
+    this.root.rotation.set(0, this.yaw, 0)
+    this.glow = 1
   }
 
   update(time: number) {
@@ -230,6 +275,7 @@ export class Statue {
       .multiplyScalar((this.glow * flicker + alarm) * 1.9)
   }
   dispose() {
+    this.relax()
     this.#rune.dispose()
   }
 }
@@ -237,16 +283,19 @@ export class Statue {
 /** Геометрия и материалы общие, их создаём один раз. */
 export class StatueFactory {
   constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map()) {}
-  #clay = {
-    w: stone({color: 0xc4b592, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.8}),
-    b: stone({color: 0x6b7690, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.5})
+  #clayLook = {
+    w: {color: 0xc4b592, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.8},
+    b: {color: 0x6b7690, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.5}
   }
+  #bodyLook = {
+    w: {color: LOOK.w.stone, scale: 2.6, bump: 0.03, crack: 0.16},
+    b: {color: LOOK.b.stone, scale: 2.6, bump: 0.03, crack: 0.12, roughness: 0.42}
+  }
+  #clay = {w: stone(this.#clayLook.w), b: stone(this.#clayLook.b)}
+  #chunks = new Map<PieceSymbol, Chunk[]>()
   #shapes = new Map<PieceSymbol, Shape>()
   #texture = runeTexture(7, COUNT)
-  #body = {
-    w: stone({color: LOOK.w.stone, scale: 2.6, bump: 0.03, crack: 0.16}),
-    b: stone({color: LOOK.b.stone, scale: 2.6, bump: 0.03, crack: 0.12, roughness: 0.42})
-  }
+  #body = {w: stone(this.#bodyLook.w), b: stone(this.#bodyLook.b)}
   #rune = {w: runeMaterial(LOOK.w.rune, this.#texture), b: runeMaterial(LOOK.b.rune, this.#texture)}
 
   shape(type: PieceSymbol) {
@@ -262,13 +311,21 @@ export class StatueFactory {
   }
   make(type: PieceSymbol, color: Color) {
     const shape = this.shape(type)
-    return new Statue(type, color, shape, (shape.sculpted ? this.#clay : this.#body)[color], this.#rune[color])
+    const [body, look] = shape.sculpted ? [this.#clay, this.#clayLook] : [this.#body, this.#bodyLook]
+    return new Statue(type, color, shape, body[color], look[color], this.#rune[color])
+  }
+  /** Куски расколотой фигуры, считаем один раз на вид */
+  chunks(type: PieceSymbol) {
+    let c = this.#chunks.get(type)
+    if (!c) this.#chunks.set(type, (c = shatter(this.shape(type).body, type === 'p' ? 16 : 26)))
+    return c
   }
   dispose() {
     for (const s of this.#shapes.values()) {
       s.body.dispose()
       s.runes.dispose()
     }
+    for (const c of [...this.#chunks.values()].flat()) c.geometry.dispose()
     this.#texture.dispose()
     for (const c of ['w', 'b'] as const) {
       this.#body[c].dispose()

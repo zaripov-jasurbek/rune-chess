@@ -1,6 +1,8 @@
 import {availableParallelism} from 'node:os'
 import {Worker} from 'node:worker_threads'
 import {MeshoptEncoder, MeshoptSimplifier} from 'meshoptimizer'
+import {FLOOR} from './parts.mjs'
+import {smooth} from './sdf.mjs'
 
 const shared = (T, data) => { const a = new T(new SharedArrayBuffer(data.length * 4)); a.set(data); return a }
 const B = 8 // размер блока сетки
@@ -155,11 +157,24 @@ const faceOut = (pos, nor, idx) => {
 }
 
 /**
+ * Насколько точка движется вместе с рукой: 0 тело, 255 кисть и оружие, у плеча плавный переход.
+ * arm: {tool, limb: формы, from: плечо, grow: [где рука начинает двигаться, где движется целиком]}
+ */
+export const armWeight = (arm, x, y, z) => {
+  if (!arm || y < FLOOR + 0.03) return 0 // постамент всегда на месте
+  const near = 0.06
+  if (arm.tool(x, y, z) < near) return 255
+  if (arm.limb(x, y, z) > near) return 0
+  const [a, b, c] = arm.from
+  return Math.round(255 * smooth(...arm.grow, Math.hypot(Math.abs(x) - a, y - b, z - c)))
+}
+
+/**
  * Файл фигуры: [вершин, индексов, байт вершин, байт индексов], 6 чисел рамки,
  * затем сжатые meshoptimizer вершины и индексы. Вершина 12 байт:
- * позиция uint16x3 (14 бит), нормаль int8x3, затенение uint8, кривизна uint8, байт запаса.
+ * позиция uint16x3 (14 бит), нормаль int8x3, затенение uint8, кривизна uint8, рука с оружием uint8.
  */
-export const encode = ({pos, nor, ao, edge, idx}) => {
+export const encode = ({pos, nor, ao, edge, idx}, arm) => {
   const n = ao.length
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]
   for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]) }
@@ -171,6 +186,7 @@ export const encode = ({pos, nor, ao, edge, idx}) => {
     }
     v.setUint8(i * 12 + 9, Math.round(ao[i] * 255))
     v.setUint8(i * 12 + 10, Math.round((edge[i] * 0.5 + 0.5) * 255))
+    v.setUint8(i * 12 + 11, armWeight(arm, pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]))
   }
   const a = MeshoptEncoder.encodeVertexBuffer(new Uint8Array(v.buffer), n, 12)
   const b = MeshoptEncoder.encodeIndexBuffer(new Uint8Array(idx.buffer, idx.byteOffset, idx.byteLength), idx.length, 4)
