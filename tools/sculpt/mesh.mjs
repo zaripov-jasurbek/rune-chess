@@ -1,0 +1,149 @@
+import {availableParallelism} from 'node:os'
+import {Worker} from 'node:worker_threads'
+import {MeshoptEncoder, MeshoptSimplifier} from 'meshoptimizer'
+
+const shared = (T, data) => { const a = new T(new SharedArrayBuffer(data.length * 4)); a.set(data); return a }
+const B = 8 // размер блока сетки
+
+/** Одна доля работы: каждый step-й блок. Блоки вдали от поверхности пропускаем. */
+export const fillBlocks = (f, {val, n: [nx, ny, nz], lo, h, start, step}) => {
+  const sy = nx, sz = nx * ny
+  const reach = B * h * 0.5 * 1.7321 * 1.6 + h * 2 // запас: формы местами искажают расстояние
+  const live = [], solid = []
+  let q = 0
+  for (let k = 0; k < nz - 1; k += B) for (let j = 0; j < ny - 1; j += B) for (let i = 0; i < nx - 1; i += B) {
+    if (q++ % step !== start) continue
+    const c = B / 2
+    const d = f(lo[0] + (i + c) * h, lo[1] + (j + c) * h, lo[2] + (k + c) * h)
+    if (Math.abs(d) > reach) {
+      if (d < 0) solid.push([i, j, k])
+      continue
+    }
+    live.push([i, j, k])
+    for (let z = k; z <= k + B; z++) for (let y = j; y <= j + B; y++) for (let x = i; x <= i + B; x++) {
+      const o = x + y * sy + z * sz
+      if (val[o] === 9) val[o] = f(lo[0] + x * h, lo[1] + y * h, lo[2] + z * h)
+    }
+  }
+  return {live, solid}
+}
+
+/** Поверхность глины -> сетка треугольников */
+const polygonize = async (run, lo, hi, h) => {
+  const n = [0, 1, 2].map(i => Math.ceil((hi[i] - lo[i]) / h / B) * B + 1)
+  const [nx, ny, nz] = n
+  const sx = 1, sy = nx, sz = nx * ny
+  const val = new Float32Array(new SharedArrayBuffer(nx * ny * nz * 4)).fill(9)
+  const parts = await run((start, step) => ({kind: 'grid', val, n, lo, h, start, step}))
+  const live = parts.flatMap(p => p.live).sort((a, b) => a[2] - b[2] || a[1] - b[1] || a[0] - b[0])
+  for (const [i, j, k] of parts.flatMap(p => p.solid))
+    for (let z = k; z <= k + B; z++) for (let y = j; y <= j + B; y++) for (let x = i; x <= i + B; x++) {
+      const o = x + y * sy + z * sz
+      if (val[o] === 9) val[o] = -9
+    }
+  // Surface nets: по вершине в каждой ячейке, через которую проходит поверхность
+  const id = new Int32Array(val.length).fill(-1)
+  const pos = []
+  const corner = [0, sx, sy, sx + sy, sz, sx + sz, sy + sz, sx + sy + sz]
+  const edges = []
+  for (let a = 0; a < 8; a++) for (const b of [1, 2, 4]) if (!(a & b)) edges.push([a, a | b])
+  const idx = []
+  for (const [bi, bj, bk] of live) for (let z = bk; z < bk + B; z++) for (let y = bj; y < bj + B; y++) for (let x = bi; x < bi + B; x++) {
+    const o = x + y * sy + z * sz
+    let mask = 0
+    for (let c = 0; c < 8; c++) if (val[o + corner[c]] < 0) mask |= 1 << c
+    if (mask === 0 || mask === 255) continue
+    let px = 0, py = 0, pz = 0, m = 0
+    for (const [a, b] of edges) {
+      const va = val[o + corner[a]], vb = val[o + corner[b]]
+      if (va < 0 === vb < 0) continue
+      const t = va / (va - vb)
+      px += (a & 1) + ((b & 1) - (a & 1)) * t
+      py += ((a >> 1) & 1) + (((b >> 1) & 1) - ((a >> 1) & 1)) * t
+      pz += (a >> 2) + ((b >> 2) - (a >> 2)) * t
+      m++
+    }
+    id[o] = pos.length / 3
+    pos.push(lo[0] + (x + px / m) * h, lo[1] + (y + py / m) * h, lo[2] + (z + pz / m) * h)
+  }
+  const quad = (a, b, c, d, flip) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return
+    flip ? idx.push(a, b, c, a, c, d) : idx.push(a, c, b, a, d, c)
+  }
+  for (const [bi, bj, bk] of live) for (let z = bk; z < bk + B; z++) for (let y = bj; y < bj + B; y++) for (let x = bi; x < bi + B; x++) {
+    const o = x + y * sy + z * sz
+    const v = val[o] < 0
+    if (y && z && v !== val[o + sx] < 0) quad(id[o], id[o - sy], id[o - sy - sz], id[o - sz], v)
+    if (x && z && v !== val[o + sy] < 0) quad(id[o], id[o - sz], id[o - sx - sz], id[o - sx], v)
+    if (x && y && v !== val[o + sz] < 0) quad(id[o], id[o - sx], id[o - sx - sy], id[o - sy], v)
+  }
+  return {pos: shared(Float32Array, pos), idx: new Uint32Array(idx)}
+}
+
+/** Нормали и затенение щелей берём прямо из глины: мелкий рельеф переживает упрощение. */
+export const shade = (f, {pos, nor, ao, h, start, step}) => {
+  const e = h * 0.6
+  for (let i = start; i < ao.length; i += step) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]
+    let a = f(x + e, y, z) - f(x - e, y, z), b = f(x, y + e, z) - f(x, y - e, z), c = f(x, y, z + e) - f(x, y, z - e)
+    const l = Math.hypot(a, b, c) || 1
+    a /= l; b /= l; c /= l
+    nor[i * 3] = a; nor[i * 3 + 1] = b; nor[i * 3 + 2] = c
+    let dark = 0
+    for (const [s, w] of [[0.06, 0.9], [0.16, 0.6], [0.4, 0.45], [0.9, 0.3]]) {
+      // Небо сверху важнее, поэтому луч чуть приподнят
+      const d = f(x + a * s, y + (b + 0.25) * s, z + c * s)
+      dark += w * Math.max(0, Math.min(1, 1 - d / s))
+    }
+    ao[i] = Math.max(0.08, 1 - dark * 0.62)
+  }
+}
+
+export const build = async (name, {lo, hi, h, triangles}) => {
+  const t0 = Date.now()
+  const crew = Array.from({length: Math.max(1, Math.min(8, availableParallelism() - 2))}, () => new Worker(new URL('./worker.mjs', import.meta.url), {workerData: name}))
+  const run = job => Promise.all(crew.map((w, i) => new Promise((done, fail) => {
+    w.once('error', fail)
+    w.once('message', done)
+    w.postMessage(job(i, crew.length))
+  })))
+  const m = await polygonize(run, lo, hi, h)
+  // Упрощаем с учётом нормалей, иначе первыми пропадут складки и борода
+  const nor0 = shared(Float32Array, m.pos), ao0 = shared(Float32Array, new Float32Array(m.pos.length / 3))
+  await run((start, step) => ({kind: 'shade', pos: m.pos, nor: nor0, ao: ao0, h, start, step}))
+  await Promise.all(crew.map(w => w.terminate()))
+  await MeshoptSimplifier.ready
+  await MeshoptEncoder.ready
+  const pos0 = new Float32Array(m.pos)
+  const [idx] = MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, new Float32Array(nor0), 3, [0.35, 0.35, 0.35], null, triangles * 3, 1, [])
+  const [remap, count] = MeshoptEncoder.reorderMesh(idx, true, true)
+  const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count)
+  remap.forEach((to, from) => {
+    if (to === 0xffffffff) return
+    for (let c = 0; c < 3; c++) { pos[to * 3 + c] = pos0[from * 3 + c]; nor[to * 3 + c] = nor0[from * 3 + c] }
+    ao[to] = ao0[from]
+  })
+  return {pos, nor, ao, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
+}
+
+/**
+ * Файл фигуры: [вершин, индексов, байт вершин, байт индексов], 6 чисел рамки,
+ * затем сжатые meshoptimizer вершины и индексы. Вершина 12 байт:
+ * позиция uint16x3 (14 бит), нормаль int8x3, затенение uint8, 2 байта запаса.
+ */
+export const encode = ({pos, nor, ao, idx}) => {
+  const n = ao.length
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]
+  for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]) }
+  const v = new DataView(new ArrayBuffer(n * 12))
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) {
+      v.setUint16(i * 12 + c * 2, Math.round(((pos[i * 3 + c] - lo[c]) / (hi[c] - lo[c])) * 16383), true)
+      v.setInt8(i * 12 + 6 + c, Math.round(nor[i * 3 + c] * 127))
+    }
+    v.setUint8(i * 12 + 9, Math.round(ao[i] * 255))
+  }
+  const a = MeshoptEncoder.encodeVertexBuffer(new Uint8Array(v.buffer), n, 12)
+  const b = MeshoptEncoder.encodeIndexBuffer(new Uint8Array(idx.buffer, idx.byteOffset, idx.byteLength), idx.length, 4)
+  return Buffer.concat([Buffer.from(new Uint32Array([n, idx.length, a.length, b.length]).buffer), Buffer.from(new Float32Array([...lo, ...hi]).buffer), a, b])
+}

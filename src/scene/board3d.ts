@@ -6,6 +6,7 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js'
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type {BoardOptions, BoardView} from '../board'
 import {askPromotion} from '../promo'
+import {loadFigures} from './figure'
 import {resolveTap, squareToXZ, xzToSquare} from './pick'
 import {SIZE, Statue, StatueFactory} from './statues'
 import {Temple} from './temple'
@@ -25,7 +26,7 @@ export class Board3D implements BoardView {
   #scene = new THREE.Scene()
   #camera = new THREE.PerspectiveCamera(FOV, 1, 1, 80)
   #temple: Temple
-  #factory = new StatueFactory()
+  #factory: StatueFactory
   #statues = new Map<Square, Statue>()
   #dying = new Set<Statue>()
   #tweens = new Set<Tween>()
@@ -52,7 +53,12 @@ export class Board3D implements BoardView {
   /** Среднее время кадра в мс, для проверки скорости. */
   frameMs = 0
 
-  constructor(private o: BoardOptions) {
+  static async open(o: BoardOptions) {
+    return new Board3D(o, await loadFigures())
+  }
+
+  private constructor(private o: BoardOptions, figures: Awaited<ReturnType<typeof loadFigures>>) {
+    this.#factory = new StatueFactory(figures)
     this.el.className = 'board3d'
     const r = (this.#renderer = new THREE.WebGLRenderer({antialias: false, powerPreference: 'high-performance'}))
     r.setPixelRatio(this.#ratio)

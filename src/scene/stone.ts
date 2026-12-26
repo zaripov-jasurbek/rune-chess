@@ -25,38 +25,62 @@ export type StoneOptions = {
   crack?: number
   /** Узор по мировым координатам: для неподвижных предметов, чтобы копии не повторялись. */
   world?: boolean
+  /** Затенение щелей, посчитанное при лепке (атрибут aAo) */
+  ao?: boolean
 }
 
 /** Старый камень: пятна, рельеф и трещины считаются в шейдере, без загрузки текстур. */
-export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false}: StoneOptions) => {
+export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false}: StoneOptions) => {
   const m = new THREE.MeshStandardMaterial({color, roughness, metalness: 0.04})
   m.onBeforeCompile = s => {
     s.uniforms.uCrack = {value: crack}
     s.uniforms.uStone = {value: new THREE.Vector2(scale, bump)}
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vStone;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vStone;${ao ? 'attribute float aAo; varying float vAo;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         ${world ? `
         vec4 sp = vec4(position, 1.);
         #ifdef USE_INSTANCING
           sp = instanceMatrix * sp;
         #endif
-        vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}`)
+        vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}${ao ? 'vAo = aAo;' : ''}`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${ao ? 'varying float vAo;' : ''}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float sh = stoneHeight(vStone * uStone.x);
-        diffuseColor.rgb *= clamp(.45 + sh * 1.05, .22, 1.35);`)
+        diffuseColor.rgb *= clamp(.45 + sh * 1.05, .22, 1.35);
+        ${ao ? 'diffuseColor.rgb *= mix(.1, 1.12, vAo * vAo * (3. - 2. * vAo));' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
           float hx = dFdx(sh) * uStone.y, hy = dFdy(sh) * uStone.y;
           vec3 r1 = cross(dy, normal), r2 = cross(normal, dx);
           float det = dot(dx, r1);
-          normal = normalize(abs(det) * normal - sign(det) * (hx * r1 + hy * r2));
+          vec3 bent = abs(det) * normal - sign(det) * (hx * r1 + hy * r2);
+          // Грань меньше пикселя: рельеф не считаем, иначе вылетают белые точки
+          float size = dot(bent, bent);
+          if (abs(det) > 1e-12 && size > 1e-24) normal = bent / sqrt(size);
         }`)
+      // Камень сам не светится. Одна бракованная точка на ребре иначе раздувается свечением во вспышку.
+      .replace('#include <opaque_fragment>', `
+        if (!(dot(outgoingLight, vec3(1.)) < 1e4)) outgoingLight = diffuseColor.rgb * .3;
+        outgoingLight = clamp(outgoingLight, 0., .85);
+        #include <opaque_fragment>`)
   }
-  m.customProgramCacheKey = () => `stone${world}`
+  if (ao) {
+    // Издали мелкая лепка искрит: чем сильнее нормаль меняется внутри пикселя, тем матовее камень
+    const inner = m.onBeforeCompile
+    m.onBeforeCompile = (sh, r) => {
+      inner.call(m, sh, r)
+      // На тонкой кромке встречные нормали гасят друг друга: берём нормаль грани
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        if (!(dot(vNormal, vNormal) > .02)) normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));`)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        vec3 nvx = dFdx(vNormal), nvy = dFdy(vNormal);
+        material.roughness = min(1., sqrt(material.roughness * material.roughness + min(.8, 2. * (dot(nvx, nvx) + dot(nvy, nvy)))));`)
+    }
+  }
+  m.customProgramCacheKey = () => `stone${world}${ao}`
   return m
 }
 

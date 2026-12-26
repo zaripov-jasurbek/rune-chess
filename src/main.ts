@@ -17,7 +17,7 @@ const makeBoard = async (o: BoardOptions): Promise<BoardView> => {
   if (!flat)
     try {
       const {Board3D} = await import('./scene/board3d')
-      return new Board3D(o)
+      return await Board3D.open(o)
     } catch (e) {
       console.warn('3D недоступно, показываю плоскую доску', e)
     }

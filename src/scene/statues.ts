@@ -1,6 +1,7 @@
 import type {Color, PieceSymbol} from 'chess.js'
 import * as THREE from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
+import {CLAY} from './figure'
 import {runeMaterial, runeTexture, stone} from './stone'
 
 type Pt = readonly [r: number, y: number]
@@ -45,7 +46,10 @@ const solid = (g: G): G => {
 const COUNT = 12
 const SOLID_U = (0.5 - 0.12) / COUNT
 
-type Shape = {body: G; runes: G; height: number}
+type Shape = {body: G; runes: G; height: number; sculpted?: true}
+
+/** Лента рун на постаменте вылепленных фигур, размеры из tools/sculpt/parts.mjs */
+const CLAY_BAND: [Pt, Pt] = [[2.29 * CLAY, 0.5 * CLAY], [2.29 * CLAY, 1.0 * CLAY]]
 
 const pawn = (): Shape => ({
   height: 0.92,
@@ -229,6 +233,11 @@ export class Statue {
 
 /** Геометрия и материалы общие, их создаём один раз. */
 export class StatueFactory {
+  constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map()) {}
+  #clay = {
+    w: stone({color: 0xc4b592, scale: 2.6, bump: 0.02, crack: 0.1, ao: true, roughness: 0.8}),
+    b: stone({color: 0x6b7690, scale: 2.6, bump: 0.02, crack: 0.1, ao: true, roughness: 0.5})
+  }
   #shapes = new Map<PieceSymbol, Shape>()
   #texture = runeTexture(7, COUNT)
   #body = {
@@ -239,11 +248,18 @@ export class StatueFactory {
 
   shape(type: PieceSymbol) {
     let s = this.#shapes.get(type)
-    if (!s) this.#shapes.set(type, (s = BUILD[type]()))
+    if (s) return s
+    const body = this.sculpted.get(type)
+    if (body) {
+      body.computeBoundingBox()
+      s = {body, runes: band(CLAY_BAND), height: body.boundingBox!.max.y, sculpted: true}
+    } else s = BUILD[type]()
+    this.#shapes.set(type, s)
     return s
   }
   make(type: PieceSymbol, color: Color) {
-    return new Statue(type, color, this.shape(type), this.#body[color], this.#rune[color])
+    const shape = this.shape(type)
+    return new Statue(type, color, shape, (shape.sculpted ? this.#clay : this.#body)[color], this.#rune[color])
   }
   dispose() {
     for (const s of this.#shapes.values()) {
@@ -253,6 +269,7 @@ export class StatueFactory {
     this.#texture.dispose()
     for (const c of ['w', 'b'] as const) {
       this.#body[c].dispose()
+      this.#clay[c].dispose()
       this.#rune[c].dispose()
     }
   }
