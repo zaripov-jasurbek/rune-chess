@@ -1,6 +1,6 @@
 // Общие детали: их используют все фигуры, чтобы набор был в одном стиле.
 import * as S from './sdf.mjs'
-const {abs, sin, cos, PI, hypot, atan2, floor, max, min} = S
+const {abs, sin, cos, PI, hypot, atan2, floor, max, min, mix, smooth} = S
 
 export const FLOOR = 1.4 // верх постамента, здесь стоят ноги
 
@@ -64,7 +64,7 @@ export const cloak = ({top, bottom, rx, rz, open, folds = 6, thick = 0.09, cz = 
   const band = S.smooth(-0.5, -0.46, edge)
   const along = side > bottom - y ? y : s * X
   const trim = band * (0.03 + braid(along, edge + 0.27, 0.085, 0.045)) + 0.03 * S.smooth(0.04, 0.02, abs(edge + 0.46)) + 0.035 * S.smooth(-0.09, -0.06, edge)
-  const mark = sign && abs(s) < 1.4 ? 0.06 * crest(u / sign.r, v / sign.r) : 0
+  const mark = sign && abs(s) < 1.4 ? 0.06 * (sign.art ?? crest)(u / sign.r, v / sign.r) : 0
   const d = abs((hypot(x / X, (z - cz) / Z) - 1) * m - fold) - thick - trim - mark
   // Скругляем рёбра кромки: острый край на сетке получается рваным
   return -S.smin(-max(d * 0.72, y - top), -max(side, bottom - y), 0.09)
@@ -123,12 +123,12 @@ export const fist = (c, r = 0.27, turn = 0) => {
   return S.near(cx, cy, cz, r * 3.6, S.at(S.join(S.blend(0.03, back, thumb), ...fingers, cuff), cx, cy, cz, 0, turn, 0))
 }
 
-/** Голова без волос: лоб, глазницы, нос, скулы, губы. Лицо смотрит в +z. */
-export const face = (cy, cz, s = 1, stern = 1) => {
+/** Голова без волос: лоб, глазницы, нос, скулы, губы. Лицо смотрит в +z. age 0 молодое и гладкое, 1 старое */
+export const face = (cy, cz, s = 1, stern = 1, age = 1) => {
   const p = (x, y, z) => [x * s, cy + y * s, cz + z * s]
   const skull = S.egg(...p(0, 0.14, -0.04), 0.5 * s, 0.6 * s, 0.56 * s)
-  const jaw = S.egg(...p(0, -0.26, 0.1), 0.38 * s, 0.42 * s, 0.42 * s)
-  const brow = S.mirror(S.limb(p(0.05, 0.13, 0.5), p(0.33, 0.19, 0.36), 0.085 * s, 0.06 * s))
+  const jaw = S.egg(...p(0, -0.26, 0.1), S.mix(0.33, 0.38, age) * s, 0.42 * s, S.mix(0.4, 0.42, age) * s)
+  const brow = S.mirror(S.limb(p(0.05, 0.13, 0.5), p(0.33, 0.19, 0.36), S.mix(0.055, 0.085, age) * s, S.mix(0.04, 0.06, age) * s))
   const cheek = S.mirror(S.egg(...p(0.25, -0.1, 0.36), 0.14 * s, 0.11 * s, 0.13 * s))
   const nose = S.blend(0.05 * s, S.limb(p(0, 0.09, 0.51), p(0, -0.13, 0.66), 0.05 * s, 0.075 * s), S.mirror(S.ball(...p(0.065, -0.15, 0.57), 0.055 * s)))
   let f = S.blend(0.12 * s, skull, jaw, cheek)
@@ -138,16 +138,121 @@ export const face = (cy, cz, s = 1, stern = 1) => {
   const eye = S.cut(S.mirror(S.egg(...p(0.18, 0.025, 0.39), 0.095 * s, 0.06 * s, 0.085 * s)), S.mirror(S.ball(...p(0.172, 0.03, 0.485), 0.026 * s)), 0.01)
   const lid = S.mirror(S.limb(p(0.09, 0.075, 0.46), p(0.28, 0.07, 0.4), 0.022 * s * stern, 0.02 * s))
   const bag = S.mirror(S.limb(p(0.1, -0.035, 0.455), p(0.27, -0.02, 0.4), 0.022 * s, 0.018 * s))
-  f = S.blend(0.02 * s, f, bag)
+  if (age > 0.5) f = S.blend(0.02 * s, f, bag)
   f = S.push(S.join(f, eye, lid), (x, y, z) => {
     const u = x / s, v = (y - cy) / s
     if (z < cz || v < 0.05) return 0
     const lines = v > 0.24 ? 0.014 * sin(v * 62 + 0.8 * cos(u * 6)) * S.smooth(0.36, 0.15, abs(u)) : 0
     const frown = -0.022 * S.smooth(0.022, 0.006, abs(abs(u) - 0.05 - (v - 0.2) * 0.15)) * S.smooth(0.12, 0.2, v) * S.smooth(0.34, 0.25, v)
     const hairs = v < 0.27 ? 0.014 * sin((u > 0 ? u : -u) * 70 + v * 40) * S.smooth(0.05, 0.08, abs(u)) * S.smooth(0.08, 0.13, v) : 0
-    return (lines + frown + hairs) * s
+    return (lines * age + frown * age + hairs) * s
   })
   const mouth = S.limb(p(-0.13, -0.3, 0.49), p(0.13, -0.3, 0.49), 0.018 * s)
   const lips = S.blend(0.03 * s, S.limb(p(-0.1, -0.27, 0.47), p(0.1, -0.27, 0.47), 0.035 * s), S.limb(p(-0.08, -0.335, 0.47), p(0.08, -0.335, 0.47), 0.04 * s))
   return S.near(0, cy, cz, 0.95 * s, S.cut(S.blend(0.04 * s, f, lips), mouth, 0.02 * s))
+}
+
+/** Корона: обод с камнями и лилиями. CY середина обода, h высота зубцов, low высота каждого второго */
+export const crown = ({CY, R, N = 8, h = 1, low = 0.82, cz = -0.02}) => {
+  const wall = S.both(S.shell((x, y, z) => hypot(x, z - cz) - R - (y - CY) * 0.16, 0.05), (x, y) => abs(y - CY - 0.06) - 0.24)
+  const rims = S.join(S.ring(0, CY - 0.17, cz, R - 0.02, 0.055), S.ring(0, CY + 0.12, cz, R + 0.03, 0.045))
+  const spike = (x, y, z) => {
+    // одна «лилия», повторённая по кругу
+    const a = atan2(x, z - cz), step = (2 * PI) / N
+    const b = a - Math.round(a / step) * step, r = hypot(x, z - cz)
+    const u = sin(b) * r, v = cos(b) * r - R - 0.06
+    const tall = Math.round(a / step) % 2 ? low : h
+    const Y = (y - CY - 0.2) / tall, U = abs(u)
+    // лепесток-остриё, два завитка по бокам, перехват и жемчужина
+    const petal = max(S.egg(0, 0.4, 0.03, 0.13, 0.36, 0.075)(u, Y, v), U + (Y - 0.4) * 0.42 - 0.15) - 0.02 * smooth(0.03, 0.01, U)
+    const side = min(S.limb([0.03, 0.06, 0.02], [0.19, 0.3, 0.03], 0.055, 0.06)(U, Y, v), S.limb([0.19, 0.3, 0.03], [0.245, 0.17, 0.05], 0.06, 0.04)(U, Y, v))
+    return min(S.smin(petal, side, 0.02), S.box(0, 0.12, 0.03, 0.13, 0.035, 0.08, 0.02)(u, Y, v), S.ball(0, 0.79, 0.04, 0.06)(u, Y, v)) * 0.8
+  }
+  const gems = (x, y, z) => {
+    const a = atan2(x, z - cz), step = (2 * PI) / N
+    const b = a - Math.round(a / step) * step, r = hypot(x, z - cz)
+    const U = sin(b) * r, V = y - CY + 0.02, W = cos(b) * r - R
+    // ограненный камень в оправе, между камнями по жемчужине
+    const c = Math.abs(b) - step / 2
+    return min(max((abs(U) + abs(V) * 1.2 - 0.1) * 0.65, abs(W) - 0.1 + (abs(U) + abs(V)) * 0.5), max(abs(hypot(U, V) - 0.125) - 0.02, abs(W) - 0.07), hypot(sin(c) * r, V, cos(c) * r - R - 0.05) - 0.045)
+  }
+  return S.near(0, CY + 0.32, cz, 1 + 0.5 * h, S.join(wall, rims, spike, gems))
+}
+
+/** Знак: восьмилепестковый цветок в двойном круге, радиус 1 */
+export const flower = (u, v) => {
+  const r = hypot(u, v), a = atan2(u, v)
+  const petal = q => smooth(0.05, -0.04, r - q)
+  const outer = petal(0.36 + 0.3 * abs(cos(a * 4))), vein = 0.5 * smooth(0.06, 0.02, abs(sin(a * 4)) * r * 0.25) * smooth(0.25, 0.3, r)
+  return max(outer - vein * outer, smooth(0.24, 0.16, r) * 1.5, smooth(0.07, 0.04, abs(r - 0.92)), smooth(0.045, 0.02, abs(r - 0.77)))
+}
+
+/** Коса из трёх прядей: path(y) даёт [x, z], r(t) толщину, t от 0 сверху до 1 внизу */
+export const plait = ({top, bottom, path, r, turns = 5}) => (x, y, z) => {
+  const t = S.clamp((top - y) / (top - bottom)), [cx, cz] = path(y), w = r(t)
+  let d = 9
+  for (let i = 0; i < 3; i++) {
+    const p = t * turns * PI * 2 + (i * PI * 2) / 3
+    const e = hypot(x - cx - sin(p) * w * 0.75, (z - cz - sin(p * 2) * w * 0.4) * 1.05) - w * 0.62
+    if (e < d) d = e
+  }
+  d -= 0.012 * sin((x - cx) * 60 + y * 25)
+  return max(d * 0.6, y - top, bottom - y)
+}
+
+/** Рука в тонкой перчатке: пальцы вытянуты к -x и чуть согнуты вниз, тыл смотрит в +z */
+export const palm = (px, py, pz, s = 1, rx = 0, ry = 0, rz = 0) => S.near(px, py, pz, 0.8 * s, S.at((X, Y, Z) => {
+  const x = X / s, y = Y / s, z = Z / s
+  let d = S.smin(S.egg(0.1, 0, 0, 0.26, 0.2, 0.115)(x, y, z), S.limb([0.3, 0, 0], [0.5, 0, -0.03], 0.13, 0.15)(x, y, z), 0.08)
+  for (let i = 0; i < 4; i++) {
+    const v = 0.13 - i * 0.092, l = i === 1 ? 0.03 : i === 3 ? -0.05 : 0
+    const f = min(S.limb([-0.06, v, 0.03], [-0.25 - l, v - 0.03, 0.02], 0.058, 0.054)(x, y, z), S.limb([-0.25 - l, v - 0.03, 0.02], [-0.42 - l, v - 0.075, -0.06], 0.054, 0.042)(x, y, z))
+    d = i ? S.smin(d, f, 0.018) : S.smin(d, f, 0.018)
+  }
+  return S.smin(d, S.limb([0.14, 0.17, 0.02], [-0.12, 0.25, 0.04], 0.065, 0.05)(x, y, z), 0.05) * s
+}, px, py, pz, rx, ry, rz))
+
+/** Молодое спокойное лицо: мягкие скулы, тонкий нос, полуопущенные веки */
+export const maiden = (cy, cz, s = 1) => S.near(0, cy, cz, 0.95 * s, (() => {
+  const f1 = S.blend(0.14, S.egg(0, 0.14, -0.04, 0.47, 0.58, 0.54), S.egg(0, -0.2, 0.08, 0.35, 0.4, 0.4), S.ball(0, -0.42, 0.33, 0.12), S.mirror(S.egg(0.22, -0.1, 0.36, 0.13, 0.12, 0.11)))
+  const f2 = S.cut(f1, S.mirror(S.egg(0.185, 0.045, 0.56, 0.14, 0.075, 0.13)), 0.09)
+  const f3 = S.blend(0.05, f2, S.mirror(S.limb([0.07, 0.165, 0.475], [0.18, 0.195, 0.435], 0.022, 0.028)), S.mirror(S.limb([0.18, 0.195, 0.435], [0.31, 0.14, 0.34], 0.028, 0.02)),
+    S.limb([0, 0.08, 0.485], [0, -0.1, 0.565], 0.036, 0.05), S.mirror(S.ball(0.045, -0.115, 0.525, 0.038)))
+  const eye = S.mirror(S.egg(0.178, 0.02, 0.4, 0.1, 0.055, 0.085))
+  const lid = S.mirror(S.blend(0.02, S.limb([0.085, 0.03, 0.465], [0.18, 0.052, 0.478], 0.018, 0.022), S.limb([0.18, 0.052, 0.478], [0.28, 0.02, 0.4], 0.022, 0.016)))
+  const lips = S.join(S.mirror(S.limb([0.02, -0.255, 0.485], [0.115, -0.28, 0.43], 0.032, 0.014)), S.limb([-0.05, -0.318, 0.468], [0.05, -0.318, 0.468], 0.036))
+  const f = S.join(f3, eye, lid, S.blend(0.015, f3, lips))
+  return (x, y, z) => f(x / s, (y - cy) / s, (z - cz) / s) * s
+})())
+
+/** Широкий рукав: полотно висит под предплечьем и раскрывается к кисти */
+export const sleeve = (E2, E3, {drop: long = 1.35, r0 = 0.3, r1 = 0.27} = {}) => {
+  const dx = E3[0] - E2[0], dz = E3[2] - E2[2], L = hypot(dx, dz), ux = dx / L, uz = dz / L
+  const body = (pad, drop0) => (x, y, z) => {
+    const s = (x - E2[0]) * ux + (z - E2[2]) * uz, t = S.clamp(s / L), w = -(x - E2[0]) * uz + (z - E2[2]) * ux
+    const v = y - mix(E2[1], E3[1], t), drop = drop0 + long * t ** 1.4
+    const r = mix(r0, r1, t) - 0.05 * S.clamp(-v / 1.5) + pad
+    const ripple = pad ? 0 : 0.045 * sin(s * 11 - v * 3.5) * smooth(-0.1, -0.7, v)
+    const q = hypot(w - 0.1 * sin(v * 3) * t, v > 0 ? v : v < -drop ? v + drop : 0, min(s, 0)) - r - ripple
+    return max(q * 0.8, s - L * 0.86)
+  }
+  const outer = body(0, 0.1), inner = body(-0.09, 0.12)
+  return S.near((E2[0] + E3[0]) / 2, (E2[1] + E3[1]) / 2 - 0.4, (E2[2] + E3[2]) / 2, 1.7, (x, y, z) => {
+    const s = (x - E2[0]) * ux + (z - E2[2]) * uz, v = y - mix(E2[1], E3[1], S.clamp(s / L))
+    const rim = 0.045 * smooth(0.66, 0.7, s / L) + 0.04 * smooth(0.03, 0.015, abs(s / L - 0.64)) + smooth(0.68, 0.7, s / L) * 0.04 * abs(sin(v * 9))
+    return -S.smin(-(outer(x, y, z) - rim), max(inner(x, y, z), L * 0.45 - s), 0.04)
+  })
+}
+
+const strands = (f, k) => (x, y, z) => f * (1 - 2 * abs(sin(x * k * 0.5 + 0.9 * sin(y * 2.6 + abs(x) * 3) + 0.25 * sin(y * 7))) ** 0.7) + f * 0.35 * sin(x * k * 2.3 + 2 * sin(y * 3.1))
+/** Борода и усы для лица face(cy, cz), long удлиняет бороду */
+export const whiskers = (cy, cz, long = 0) => {
+  const beard = S.near(0, 7.6 - long / 2, 0.5, 1.3 + long / 2, S.push(S.blend(0.14,
+  S.limb([0, 7.86, 0.5], [0, 6.85 - long, 0.92 - long * 0.05], 0.37, 0.1),
+  S.mirror(S.limb([0.3, 8.0, 0.36], [0.2 - long * 0.05, 7.05 - long * 0.8, 0.82], 0.24, 0.1)),
+  S.mirror(S.limb([0.44, 8.38, 0.12], [0.38, 7.9, 0.32], 0.1, 0.2))
+), strands(0.045, 27)))
+  const moustache = S.near(0, 8.05, 0.7, 0.6, S.push(S.mirror(S.blend(0.05,
+  S.limb([0.03, 8.07, 0.76], [0.23, 7.97, 0.75], 0.085, 0.085), S.limb([0.23, 7.97, 0.75], [0.4, 7.66, 0.7], 0.085, 0.03))), strands(0.016, 34)))
+  return S.at(S.join(beard, moustache), 0, cy - 8.3, cz - 0.12)
 }

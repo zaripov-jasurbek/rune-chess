@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, curl, face, fist, mantle, pauldron, pedestal, saw} from './parts.mjs'
+import {FLOOR, braid, cloak, crown as crownOf, curl, face, fist, mantle, pauldron, pedestal, saw, whiskers} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 
 const HZ = 1.28 // насколько меч вынесен вперёд
@@ -98,14 +98,7 @@ const sword = S.join(
 
 const HY = 8.3
 const head = face(HY, 0.12, 1, 1)
-const strands = (f, k) => (x, y, z) => f * (1 - 2 * abs(sin(x * k * 0.5 + 0.9 * sin(y * 2.6 + abs(x) * 3) + 0.25 * sin(y * 7))) ** 0.7) + f * 0.35 * sin(x * k * 2.3 + 2 * sin(y * 3.1))
-const beard = S.near(0, 7.6, 0.5, 1.3, S.push(S.blend(0.14,
-  S.limb([0, 7.86, 0.5], [0, 6.85, 0.92], 0.37, 0.1),
-  S.mirror(S.limb([0.3, 8.0, 0.36], [0.2, 7.05, 0.82], 0.24, 0.1)),
-  S.mirror(S.limb([0.44, 8.38, 0.12], [0.38, 7.9, 0.32], 0.1, 0.2))
-), strands(0.045, 27)))
-const moustache = S.near(0, 8.05, 0.7, 0.6, S.push(S.mirror(S.blend(0.05,
-  S.limb([0.03, 8.07, 0.76], [0.23, 7.97, 0.75], 0.085, 0.085), S.limb([0.23, 7.97, 0.75], [0.4, 7.66, 0.7], 0.085, 0.03))), strands(0.016, 34)))
+const beard = whiskers(HY, 0.12)
 const mouthGap = S.egg(0, 7.93, 0.92, 0.12, 0.022, 0.1)
 const hair = S.near(0, 8.0, -0.15, 1.5, S.push(S.blend(0.15,
   S.egg(0, 8.5, -0.12, 0.6, 0.56, 0.6),
@@ -113,33 +106,7 @@ const hair = S.near(0, 8.0, -0.15, 1.5, S.push(S.blend(0.15,
   S.limb([0, 8.3, -0.42], [0, 7.4, -0.5], 0.4, 0.42)
 ), (x, y, z) => 0.045 * smooth(9.0, 8.7, y) * (1.4 - 2.4 * abs(sin(atan2(x, z) * 11 + 0.9 * sin(y * 2.6))) ** 0.7) + 0.015 * sin(atan2(x, z) * 47 + y * 2)))
 
-const crown = S.near(0, 9.1, 0, 1.5, (() => {
-  const CY = 8.78, R = 0.66
-  const wall = S.both(S.shell((x, y, z) => hypot(x, z + 0.02) - R - (y - CY) * 0.16, 0.05), (x, y) => abs(y - CY - 0.06) - 0.24)
-  const rims = S.join(S.ring(0, CY - 0.17, -0.02, R - 0.02, 0.055), S.ring(0, CY + 0.12, -0.02, R + 0.03, 0.045))
-  const N = 8
-  const spike = (x, y, z) => {
-    // одна «лилия», повторённая по кругу
-    const a = atan2(x, z + 0.02), step = (2 * PI) / N
-    const b = a - Math.round(a / step) * step, r = hypot(x, z + 0.02)
-    const u = sin(b) * r, v = cos(b) * r - R - 0.06
-    const tall = Math.round(a / step) % 2 ? 0.82 : 1
-    const Y = (y - CY - 0.2) / tall, U = abs(u)
-    // лепесток-остриё, два завитка по бокам, перехват и жемчужина
-    const petal = max(S.egg(0, 0.4, 0.03, 0.13, 0.36, 0.075)(u, Y, v), U + (Y - 0.4) * 0.42 - 0.15) - 0.02 * smooth(0.03, 0.01, U)
-    const side = min(S.limb([0.03, 0.06, 0.02], [0.19, 0.3, 0.03], 0.055, 0.06)(U, Y, v), S.limb([0.19, 0.3, 0.03], [0.245, 0.17, 0.05], 0.06, 0.04)(U, Y, v))
-    return min(S.smin(petal, side, 0.02), S.box(0, 0.12, 0.03, 0.13, 0.035, 0.08, 0.02)(u, Y, v), S.ball(0, 0.79, 0.04, 0.06)(u, Y, v)) * 0.8
-  }
-  const gems = (x, y, z) => {
-    const a = atan2(x, z + 0.02), step = (2 * PI) / N
-    const b = a - Math.round(a / step) * step, r = hypot(x, z + 0.02)
-    const U = sin(b) * r, V = y - CY + 0.02, W = cos(b) * r - R
-    // ограненный камень в оправе, между камнями по жемчужине
-    const c = Math.abs(b) - step / 2
-    return min(max((abs(U) + abs(V) * 1.2 - 0.1) * 0.65, abs(W) - 0.1 + (abs(U) + abs(V)) * 0.5), max(abs(hypot(U, V) - 0.125) - 0.02, abs(W) - 0.07), hypot(sin(c) * r, V, cos(c) * r - R - 0.05) - 0.045)
-  }
-  return S.join(wall, rims, spike, gems)
-})())
+const crown = crownOf({CY: 8.78, R: 0.66})
 
 const cape = cloak({
   top: 7.4, bottom: FLOOR + 0.02, folds: 6, thick: 0.09,
@@ -158,7 +125,7 @@ const chain = (x, y, z) => S.limb([-0.5, 6.98, 1.0], [0.5, 6.98, 1.0], 0.04)(x, 
 const figure = S.join(
   S.near(0, 3.2, 0.1, 2.4, legs), S.near(0, 4.2, 0, 1.75, tassets), S.near(0, 6.2, 0, 2, torso),
   S.near(0, 6.2, 0.4, 2.5, arms), hands, sword, cape, ermine, collar, clasp, chain,
-  S.near(0, 8.2, 0, 1.6, S.join(S.cut(S.join(head, beard, moustache), mouthGap, 0.02), S.cut(hair, S.egg(0, 8.2, 0.66, 0.44, 0.78, 0.62), 0.05))), crown
+  S.near(0, 8.2, 0, 1.6, S.join(S.cut(S.join(head, beard), mouthGap, 0.02), S.cut(hair, S.egg(0, 8.2, 0.66, 0.44, 0.78, 0.62), 0.05))), crown
 )
 
 export default {

@@ -15,6 +15,7 @@ export const fillBlocks = (f, {val, n: [nx, ny, nz], lo, h, start, step}) => {
     if (q++ % step !== start) continue
     const c = B / 2
     const d = f(lo[0] + (i + c) * h, lo[1] + (j + c) * h, lo[2] + (k + c) * h)
+    if (d !== d) throw new Error("В формуле фигуры получилось не число (NaN)")
     if (Math.abs(d) > reach) {
       if (d < 0) solid.push([i, j, k])
       continue
@@ -99,7 +100,8 @@ export const shade = (f, {pos, nor, ao, h, start, step}) => {
   }
 }
 
-export const build = async (name, {lo, hi, h, triangles}) => {
+/** counts: сколько треугольников оставить в каждой копии, первая самая подробная */
+export const build = async (name, {lo, hi, h, counts}) => {
   const t0 = Date.now()
   const crew = Array.from({length: Math.max(1, Math.min(8, availableParallelism() - 2))}, () => new Worker(new URL('./worker.mjs', import.meta.url), {workerData: name}))
   const run = job => Promise.all(crew.map((w, i) => new Promise((done, fail) => {
@@ -115,15 +117,18 @@ export const build = async (name, {lo, hi, h, triangles}) => {
   await MeshoptSimplifier.ready
   await MeshoptEncoder.ready
   const pos0 = new Float32Array(m.pos)
-  const [idx] = MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, new Float32Array(nor0), 3, [0.35, 0.35, 0.35], null, triangles * 3, 1, [])
-  const [remap, count] = MeshoptEncoder.reorderMesh(idx, true, true)
-  const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count)
-  remap.forEach((to, from) => {
-    if (to === 0xffffffff) return
-    for (let c = 0; c < 3; c++) { pos[to * 3 + c] = pos0[from * 3 + c]; nor[to * 3 + c] = nor0[from * 3 + c] }
-    ao[to] = ao0[from]
+  const nor1 = new Float32Array(nor0)
+  return counts.map(triangles => {
+    const [idx] = MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, nor1, 3, [0.35, 0.35, 0.35], null, triangles * 3, 1, [])
+    const [remap, count] = MeshoptEncoder.reorderMesh(idx, true, true)
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count)
+    remap.forEach((to, from) => {
+      if (to === 0xffffffff) return
+      for (let c = 0; c < 3; c++) { pos[to * 3 + c] = pos0[from * 3 + c]; nor[to * 3 + c] = nor0[from * 3 + c] }
+      ao[to] = ao0[from]
+    })
+    return {pos, nor, ao, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
   })
-  return {pos, nor, ao, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
 }
 
 /**

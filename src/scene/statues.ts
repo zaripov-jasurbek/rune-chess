@@ -49,7 +49,10 @@ const SOLID_U = (0.5 - 0.12) / COUNT
 type Shape = {body: G; runes: G; height: number; sculpted?: true}
 
 /** Лента рун на постаменте вылепленных фигур, размеры из tools/sculpt/parts.mjs */
-const CLAY_BAND: [Pt, Pt] = [[2.29 * CLAY, 0.5 * CLAY], [2.29 * CLAY, 1.0 * CLAY]]
+const clayBand = (type: PieceSymbol): [Pt, Pt] => {
+  const r = (type === 'p' ? 2.02 : 2.29) * CLAY // у пешки постамент меньше
+  return [[r, 0.5 * CLAY], [r, 1.0 * CLAY]]
+}
 
 const pawn = (): Shape => ({
   height: 0.92,
@@ -252,7 +255,7 @@ export class StatueFactory {
     const body = this.sculpted.get(type)
     if (body) {
       body.computeBoundingBox()
-      s = {body, runes: band(CLAY_BAND), height: body.boundingBox!.max.y, sculpted: true}
+      s = {body, runes: band(clayBand(type)), height: body.boundingBox!.max.y, sculpted: true}
     } else s = BUILD[type]()
     this.#shapes.set(type, s)
     return s

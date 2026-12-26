@@ -4,8 +4,8 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 /** Размер лепки: 10 единиц глины это 1.4 клетки доски. */
 export const CLAY = 0.14
 
-/** Какие фигуры уже вылеплены. Остальные пока собраны из простых форм. */
-export const SCULPTED = ['k'] as const
+/** Вылепленные фигуры. Если файл не загрузится, вместо него встанет простая фигура. */
+export const SCULPTED = ['p', 'n', 'b', 'r', 'q', 'k'] as const
 
 /** Разбирает файл из tools/sculpt (формат описан в mesh.mjs, функция encode). */
 export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
@@ -43,7 +43,7 @@ export const loadFigures = async () => {
   const out = new Map<string, THREE.BufferGeometry>()
   await Promise.all(SCULPTED.map(async name => {
     try {
-      out.set(name, await loadFigure(name))
+      out.set(name, await loadFigure(name, true))
     } catch (e) {
       console.warn('Фигура не загрузилась', name, e)
     }
@@ -51,8 +51,9 @@ export const loadFigures = async () => {
   return out
 }
 
-export const loadFigure = async (name: string) => {
-  const r = await fetch(`${import.meta.env.BASE_URL}figures/${name}.bin`)
+/** far: лёгкая копия для доски. Подробная нужна только крупным планам. */
+export const loadFigure = async (name: string, far = false) => {
+  const r = await fetch(`${import.meta.env.BASE_URL}figures/${name}${far ? '-far' : ''}.bin`)
   if (!r.ok) throw new Error(`Фигура ${name}: ${r.status}`)
   await MeshoptDecoder.ready
   return decodeFigure(await r.arrayBuffer())
