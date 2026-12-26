@@ -25,7 +25,7 @@ export type StoneOptions = {
   crack?: number
   /** Узор по мировым координатам: для неподвижных предметов, чтобы копии не повторялись. */
   world?: boolean
-  /** Затенение щелей, посчитанное при лепке (атрибут aAo) */
+  /** Затенение щелей и кривизна, посчитанные при лепке (атрибут aAo) */
   ao?: boolean
 }
 
@@ -36,7 +36,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
     s.uniforms.uCrack = {value: crack}
     s.uniforms.uStone = {value: new THREE.Vector2(scale, bump)}
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vStone;${ao ? 'attribute float aAo; varying float vAo;' : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vStone;${ao ? 'attribute vec2 aAo; varying vec2 vAo;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         ${world ? `
         vec4 sp = vec4(position, 1.);
@@ -45,11 +45,16 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         #endif
         vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}${ao ? 'vAo = aAo;' : ''}`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${ao ? 'varying float vAo;' : ''}\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${ao ? 'varying vec2 vAo;' : ''}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float sh = stoneHeight(vStone * uStone.x);
+        ${ao ? `// Зерно видно только вблизи, издали они рябили бы
+        vec3 gp = vStone * 120.;
+        float near = 1. - smoothstep(.25, .8, length(fwidth(gp)));
+        float grain = near > 0. ? (n3(gp) * .6 + n3(gp * 2.3) * .4 - .5) * near : 0.;
+        sh += grain * .07;` : ''}
         diffuseColor.rgb *= clamp(.45 + sh * 1.05, .22, 1.35);
-        ${ao ? 'diffuseColor.rgb *= mix(.1, 1.12, vAo * vAo * (3. - 2. * vAo));' : ''}`)
+        ${ao ? 'diffuseColor.rgb *= mix(.1, 1.12, vAo.x * vAo.x * (3. - 2. * vAo.x));\n        float worn = vAo.y * 2. - 1.;\n        diffuseColor.rgb *= 1. + .5 * max(worn, 0.) - .45 * max(-worn, 0.);' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);

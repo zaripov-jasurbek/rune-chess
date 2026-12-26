@@ -2,9 +2,9 @@
 import {writeFileSync} from 'node:fs'
 import {build, encode} from './mesh.mjs'
 
-const [name, step = '0.026'] = process.argv.slice(2)
+const [name, step = '0.018'] = process.argv.slice(2)
 const fig = (await import(`./${name}.mjs`)).default
-const FAR = 12000
+const FAR = 20000
 const sizes = {[fig.name]: fig.triangles, [fig.name + '-far']: fig.far ?? FAR}
 const meshes = await build(name, {lo: fig.lo, hi: fig.hi, counts: Object.values(sizes), h: Number(step)})
 Object.keys(sizes).forEach((file, i) => {

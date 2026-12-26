@@ -31,7 +31,7 @@ const torso = S.join(
   S.push(S.blend(0.25, S.egg(0, 4.2, -0.05, 0.86, 0.78, 0.62), S.egg(0, 3.55, -0.12, 0.66, 0.55, 0.52), S.mirror(S.egg(0.32, 4.35, 0.22, 0.42, 0.4, 0.36))), (x, y, z) => {
     if (z < 0) return 0
     const X = abs(x), v = y - 3.95 - 0.35 * X
-    return 0.06 * smooth(0.09, 0.03, X) + 0.055 * smooth(0.1, 0.06, abs(v)) + (v < -0.12 ? -0.08 * saw(y * 3.6) : 0)
+    return 0.06 * smooth(0.09, 0.03, X) + 0.055 * smooth(0.1, 0.06, abs(v)) + (v < -0.12 ? -0.08 * saw(y * 3.6) : 0) + curl(X - 0.36, y - 4.42, 0.19, 0.045, 0.11)
   }),
   S.ring(0, 3.4, -0.13, 0.7, 0.14, 1, 0.85), S.push(S.ring(0, 4.88, -0.02, 0.5, 0.17, 1.05, 0.9), (x, y, z) => 0.05 * abs(cos(atan2(x, z) * 6)))
 )
@@ -44,16 +44,18 @@ const helmet = S.near(0, HY, HZ, 1.3, (() => {
     const X = abs(x), v = y - HY, Z = z - HZ, a = atan2(x, Z)
     const brim = 0.09 * smooth(0.1, 0.06, abs(v - 0.2 - 0.1 * X))
     const beak = Z > 0 && v < 0.18 ? 0.13 * smooth(0.3, 0, X) * smooth(-0.55, -0.1, v) : 0
-    const slit = Z > 0 ? -0.2 * smooth(0.03, -0.02, max(abs(v - 0.04 - 0.08 * X) - 0.075, X - 0.4, 0.05 - X)) : 0
-    const c = X / 0.15 - 0.5, vents = Z > 0 && X > 0.1 && X < 0.42 ? -0.09 * smooth(0.06, 0.03, abs(c - Math.round(c)) * 0.15) * smooth(0.16, 0.12, abs(v + 0.26)) : 0
+    const slit = Z > 0 ? -0.17 * smooth(0.035, -0.025, max(abs(v - 0.04 - 0.08 * X) - 0.075, X - 0.4, 0.05 - X)) : 0
+    const c = X / 0.15 - 0.5, vents = Z > 0 && X > 0.1 && X < 0.42 ? -0.09 * smooth(0.06, 0.03, abs(c - Math.round(c)) * 0.15) * smooth(0.13, 0.09, abs(v + 0.3)) : 0
     const ribs = v > 0.26 ? 0.05 * smooth(0.09, 0.05, abs(sin(a * 2)) * hypot(x, Z) * 0.5) : 0
-    return max(brim, beak, ribs) + slit + vents
+    const bc = (a / (2 * PI)) * 14, rivet = 0.04 * smooth(0.055, 0.025, hypot((bc - Math.round(bc)) * 0.24, v - 0.2 - 0.1 * X))
+    return max(brim, beak, ribs) + rivet + slit + vents
   })
   // гребень из каменных перьев, от лба к затылку
   const plume = (x, y, z) => {
     const q = z - HZ + 0.08, p = y - HY - 0.1, r = hypot(p, q), a = atan2(-q, p)
     const R = 0.86 + 0.07 * abs(cos(a * 5)) - 0.12 * smooth(1.2, 2.3, a)
-    return max(abs(x) - 0.13 - 0.05 * smooth(0.7, 0.85, r) + 0.055 * smooth(0.45, 0, abs(cos(a * 5))), r - R, -0.75 - a, a - 2.35) * 0.75
+    const w = 0.2 * Math.sqrt(S.clamp(min((R - r) / 0.3, (a + 0.8) * 1.0, (2.4 - a) * 1.6) + 0.06))
+    return max(abs(x) - w + 0.05 * smooth(0.45, 0, abs(cos(a * 5))) + 0.014 * (1 + sin(r * 45 + abs(sin(a * 5)) * 9)), r - R, -0.75 - a, a - 2.35) * 0.75
   }
   const guard = (x, y, z) => { const v = y - HY + 0.42, r = hypot(x, z - HZ + 0.05) - 0.5 + v * 0.6, a = atan2(x, HZ - 0.05 - z); return max((abs(r) - 0.09 - 0.05 * smooth(0.09, 0.05, abs(v + 0.18))) * 0.8, abs(v) - 0.25, abs(a) - 1.9) }
   return S.join(f, plume, guard, S.mirror(S.push(S.egg(0.53, HY + 0.18, HZ, 0.1, 0.16, 0.16), (x, y, z) => 0.03 * smooth(0.05, 0.02, hypot(y - HY - 0.18, z - HZ)))))
@@ -67,10 +69,12 @@ const star = (u, v) => {
   return [(r * cos(b) / L + w / wide - 1) * 0.15, S.clamp(1 - w / 0.13)]
 }
 const shield = S.near(0.62, 3.05, 1.6, 1.8, S.at((x, y, z) => {
-  const half = 0.82 * Math.sqrt(S.clamp(1 - max(0, -y - 0.05) / 1.35)), X = abs(x), e = max(X - half, y - 0.72 - 0.1 * (1 - X * X))
+  const half = 0.82 * Math.sqrt(S.clamp(1 - max(0, -y - 0.05) / 1.35)), X = abs(x), e = max(X - half, y - 0.72 - 0.1 * (1 - X * X), -1.4 - y)
   const [d, ridge] = star(x, y - 0.02)
   const art = 0.07 * smooth(-0.15, -0.1, e) + smooth(0.03, -0.03, d) * (0.08 + 0.09 * ridge) + 0.05 * smooth(1, 0.5, hypot((X - 0.6) / 0.07, (y - 0.5) / 0.07))
-  return max((abs(z + x * x * 0.32) - 0.1 - (z > -x * x * 0.32 ? art : 0)) * 0.75, e * 0.75)
+  const slash = (px, py, k, l) => smooth(0.035, 0.008, abs((x - px) * k - (y - py)) / hypot(k, 1)) * smooth(l, l - 0.1, hypot(x - px, y - py))
+  const scars = 0.05 * max(slash(-0.45, 0.35, 0.8, 0.3), slash(0.35, -0.42, -1.6, 0.32), slash(0.52, 0.18, 0.5, 0.2), slash(-0.25, -0.6, 1.2, 0.22))
+  return max((abs(z + x * x * 0.32) + scars - 0.1 - (z > -x * x * 0.32 ? art : 0)) * 0.75, e * 0.75)
 }, 0.62, 3.0, 1.62, -0.12, 0.22))
 
 const E1 = [0.98, 4.5, -0.05], E2 = [1.3, 3.75, 0.1]
@@ -95,6 +99,6 @@ const figure = S.join(S.near(0, 2.3, 0.1, 2, legs), S.near(0, 3, -0.15, 1.3, ski
 
 export default {
   name: 'p',
-  clay: S.join(pedestal(RADIUS), S.push(figure, (x, y, z) => 0.02 * S.noise(x * 3, y * 3, z * 3))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 6.7, 2.7], triangles: 18000, far: 4500
+  clay: S.join(pedestal(RADIUS), S.rough(figure, (x, y, z) => 0.02 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 6.7, 2.7], triangles: 90000, far: 8000
 }

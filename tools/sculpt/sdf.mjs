@@ -45,6 +45,8 @@ export const cut = (a, b, k = 0.03) => (x, y, z) => -smin(-a(x, y, z), b(x, y, z
 export const both = (a, b) => (x, y, z) => max(a(x, y, z), b(x, y, z))
 export const mirror = f => (x, y, z) => f(abs(x), y, z)
 export const push = (f, amount) => (x, y, z) => f(x, y, z) - amount(x, y, z)
+/** Мелкая неровность: вдали от поверхности её не считаем, она там не нужна */
+export const rough = (f, amount) => (x, y, z) => { const d = f(x, y, z); return d > 0.1 || d < -0.1 ? d : d - amount(x, y, z) }
 export const shell = (f, t) => (x, y, z) => abs(f(x, y, z)) - t
 /** Сначала сдвиг, затем поворот вокруг начала координат (радианы) */
 export const at = (f, px, py, pz, rx = 0, ry = 0, rz = 0) => {

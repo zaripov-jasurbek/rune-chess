@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, curl, fist, flower, pauldron, pedestal, saw} from './parts.mjs'
+import {FLOOR, braid, cloak, curl, fist, flower, pauldron, pedestal, quilt, saw} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 const other = f => (x, y, z) => f(-x, y, z)
 const path = (pts, k = 0.08) => S.blend(k, ...pts.slice(1).map((p, i) => S.limb(pts[i].slice(0, 3), p.slice(0, 3), pts[i][3], p[3])))
@@ -20,8 +20,9 @@ const caparison = (x, y, z) => {
   const e = y - hem
   const trim = 0.05 * smooth(0.13, 0.09, e) + 0.05 * smooth(0.06, 0.035, abs(e - 0.3)) + 0.05 * smooth(0.09, 0.05, hypot(((((a * 6) / PI) % 1 + 1) % 1 - 0.5) * 0.7, e - 0.5))
   const mark = side && calm > 0 ? 0.075 * flower(u / size, v / size) : 0
+  const stitch = -0.032 * quilt(a * 1.45, y, 0.42) * smooth(0.6, 0.72, e) * (1 - calm)
   const spine = 4.72 + 0.16 * smooth(-0.5, -1.2, z) - 0.55 * smooth(-1.35, -2.0, z) - 0.3 * x * x - 0.5 * smooth(0.95, 1.8, z)
-  return max(-S.smin(-(q - fold - trim - mark) * 0.8, -(y - spine) * 0.85, 0.22), hem - y)
+  return max(-S.smin(-(q - fold - trim - mark - stitch) * 0.8, -(y - spine) * 0.85, 0.22), hem - y)
 }
 const hoof = (x, y, z, r = 0.24) => S.join(
   (X, Y, Z) => max((hypot(X - x, Z - z - (y + 0.3 - Y) * 0.25) - r - (y + 0.3 - Y) * 0.28 + 0.03 * smooth(0.04, 0.02, abs(Y - y - 0.2))) * 0.8, y - Y, Y - y - 0.3),
@@ -48,7 +49,7 @@ const yoke = S.at(S.push(S.ring(0, 0, 0, 0.55, 0.13, 1, 1), (x, y, z) => braid(a
 const mane = S.near(0, 5.5, 0.6, 1.6, S.push(S.blend(0.1,
   path([[0, 6.55, 1.12, 0.13], [0, 6.25, 0.76, 0.16], [0, 5.55, 0.52, 0.17], [0, 4.95, 0.3, 0.12]], 0.15),
   path([[0.08, 6.4, 0.9, 0.13], [0.4, 6.0, 0.95, 0.12], [0.46, 5.62, 0.9, 0.03]]), path([[0.08, 6.0, 0.72, 0.14], [0.45, 5.5, 0.8, 0.13], [0.54, 5.1, 0.72, 0.03]]), path([[0.08, 5.55, 0.58, 0.14], [0.5, 5.05, 0.6, 0.13], [0.62, 4.68, 0.5, 0.03]])),
-  (x, y, z) => 0.05 * (1 - 2 * abs(sin(y * 7 - z * 5 + x * 6)))))
+  (x, y, z) => 0.045 * (1 - 2 * abs(sin(y * 7 - z * 5 + x * 6))) + 0.015 * sin(y * 24 - z * 17 + x * 20)))
 
 /** Голова: начало у затылка, +z к ноздрям, +y ко лбу */
 const horseHead = S.near(0, 5.5, 1.75, 1.5, S.at(((f, k) => (x, y, z) => f(x / k, y / k, z / k) * k)((() => {
@@ -61,9 +62,11 @@ const horseHead = S.near(0, 5.5, 1.75, 1.5, S.at(((f, k) => (x, y, z) => f(x / k
     const X = abs(x), wide = 0.2 + 0.05 * cos(z * 6), e = max(X - wide, z - 1.08, 0.02 - z)
     const plate = y > 0 ? 0.05 * smooth(0.03, -0.01, e) + 0.045 * smooth(0.05, 0.03, abs(e + 0.05)) + 0.05 * smooth(0.06, 0.02, X) * smooth(0, -0.05, e) : 0
     const strap = 0.05 * max(smooth(0.075, 0.055, abs(z - 0.93)), smooth(0.075, 0.055, abs(z - 0.12 - y * 0.2)), y < 0.1 ? smooth(0.06, 0.045, abs(y + 0.05 + (z - 0.5) * 0.08)) * smooth(0, 0.05, z - 0.1) * smooth(1, 0.95, z) : 0)
-    return max(plate, y > 0.12 ? 0 : strap)
+    const stud = strap > 0.03 ? 0.035 * smooth(0.04, 0.02, abs(((z * 5.5 + y * 5.5) % 1 + 1) % 1 - 0.5) * 0.18) : 0
+    const lip = -0.02 * smooth(0.03, 0.01, abs(((z * 9) % 1) - 0.5) / 9) * smooth(1.12, 1.18, z) * smooth(-0.02, -0.07, y)
+    return max(plate, y > 0.12 ? 0 : strap + stud) + lip
   })
-  const eye = S.join(m(S.ball(0.265, 0.07, 0.47, 0.085)), m(S.limb([0.24, 0.17, 0.34], [0.25, 0.15, 0.62], 0.05, 0.035)))
+  const eye = S.join(m(S.ball(0.265, 0.07, 0.47, 0.085)), m(S.limb([0.24, 0.165, 0.34], [0.255, 0.145, 0.62], 0.045, 0.03)), m(S.limb([0.265, -0.005, 0.38], [0.265, 0.0, 0.58], 0.028, 0.022)))
   const ear = m(S.cut(S.blend(0.05, S.limb([0.17, 0.26, 0.0], [0.23, 0.52, -0.02], 0.12, 0.1), S.limb([0.23, 0.52, -0.02], [0.2, 0.8, 0.03], 0.1, 0.02)), S.limb([0.2, 0.38, 0.13], [0.22, 0.66, 0.11], 0.07, 0.03), 0.03))
   const bit = m(S.push(S.egg(0.27, -0.1, 0.97, 0.07, 0.12, 0.12), (x, y, z) => 0.02 * smooth(0.03, 0.015, abs(hypot(y + 0.1, z - 0.97) - 0.07))))
   const spike = S.join(S.push(S.egg(0, 0.35, 0.42, 0.14, 0.07, 0.14), (x, y, z) => 0.03 * abs(cos(atan2(x, z - 0.42) * 4))), S.push(S.limb([0, 0.34, 0.42], [0, 0.82, 0.62], 0.085, 0.02), (x, y) => 0.012 * sin(y * 40)))
@@ -109,7 +112,7 @@ const helmet = S.near(0, 7.4, RZ, 1.6, (() => {
   const crest = (x, y, z) => { const r = hypot(y - HY - 0.1, z - RZ); return max(abs(x) - 0.055 - 0.04 * smooth(0.62, 0.5, r), r - 0.62 - 0.05 * cos(atan2(z - RZ, y - HY) * 11), HY + 0.12 - y) * 0.8 }
   const guard = (x, y, z) => { const v = y - HY + 0.35, r = hypot(x, (z - RZ) * 0.95) - 0.38 + v * 0.75; return max((abs(r) - 0.07 - 0.03 * smooth(0.06, 0.03, v + 0.2)) * 0.75, abs(v) - 0.22, z - RZ - 0.18) }
   const horn = S.mirror(S.push(path([[...p(0.36, 0.26, 0), 0.19], [...p(0.72, 0.3, 0.02), 0.17], [...p(0.98, 0.62, 0.08), 0.125], [...p(0.98, 1.0, 0.16), 0.075], [...p(0.86, 1.28, 0.22), 0.03]], 0.12),
-    (x, y, z) => 0.022 * sin(hypot(x - 0.3, y - HY - 0.75) * 9 + atan2(y - HY - 0.75, x - 0.3) * 14)))
+    (x, y, z) => smooth(HY + 1.15, HY + 0.7, y) * 0.022 * sin(atan2(y - HY - 0.75, x - 0.3) * 17) + 0.01 * sin(y * 50 + z * 60 + x * 30)))
   const socket = S.mirror(S.at(S.ring(0, 0, 0, 0.17, 0.06), 0.42, HY + 0.27, RZ, 0, 0, PI / 2))
   return S.join(f, crest, guard, horn, socket)
 })())
@@ -124,7 +127,7 @@ const cape = cloak({
     return max(smooth(0.04, -0.03, shoe) * (1 - 0.6 * smooth(0.02, -0.02, nail)), smooth(0.08, 0.04, abs(r - 0.9)))
   }}
 })
-const collar = S.near(0, 6.3, RZ, 1.2, S.push(S.ring(0, 6.3, RZ - 0.03, 0.55, 0.17, 1.08, 0.85), (x, y, z) => { const a = atan2(x, z - RZ); return 0.05 * (1 - 2 * abs(sin(a * 9 + 1.2 * sin(y * 7 + a * 4))) ** 0.8) }))
+const collar = S.near(0, 6.3, RZ, 1.2, S.push(S.ring(0, 6.3, RZ - 0.03, 0.55, 0.17, 1.08, 0.85), (x, y, z) => { const a = atan2(x, z - RZ); return 0.05 * (abs(cos(a * 9 + 0.8 * sin(y * 6))) - 0.6) + 0.014 * sin(a * 50 + 3 * sin(y * 8)) }))
 
 const AX = 1.12, AZ = 0.5
 const lame = (k, n) => (x, y, z) => k * saw((y - z) * n)
@@ -141,7 +144,7 @@ const axe = other(S.near(AX, 6.2, AZ + 0.2, 2.2, (() => {
   const Y = 7.35, s = (x, y, z) => {
     const u = z - AZ - 0.05, v = abs(y - Y), half = 0.14 + 0.95 * max(0, u) ** 1.7
     const e = max(hypot(u + 0.12, (y - Y) * 0.9) - 0.82, v - half, -u)
-    return max((abs(x - AX) - 0.05 - 0.05 * smooth(-0.1, -0.2, e) - 0.03 * smooth(0.03, 0.015, abs(e + 0.24))) * 0.8, e * 0.7)
+    return max((abs(x - AX) - 0.05 - 0.05 * smooth(-0.1, -0.2, e) - 0.03 * smooth(0.03, 0.015, abs(e + 0.24)) - curl(u - 0.3, y - Y, 0.15, 0.035, 0.09)) * 0.8, e * 0.7)
   }
   return S.join(s,
     S.push(S.limb([AX, 4.35, AZ], [AX, 7.72, AZ], 0.085), (x, y, z) => (y < 6.6 ? 0.018 * sin(y * 24 + atan2(x - AX, z - AZ) * 2) : 0)),
@@ -150,7 +153,7 @@ const axe = other(S.near(AX, 6.2, AZ + 0.2, 2.2, (() => {
 /** Щит у левого бока: три завитка */
 const shield = S.near(1.45, 4.75, -0.1, 1.2, S.at((z0, y, x0) => {
   // местные оси: z0 вдоль щита, x0 наружу
-  const half = 0.5 * Math.sqrt(S.clamp(1 - max(0, -y) / 0.95)), X = abs(z0), e = max(X - half, y - 0.5 - 0.1 * cos(X * 4))
+  const half = 0.5 * Math.sqrt(S.clamp(1 - max(0, -y) / 0.95)), X = abs(z0), e = max(X - half, y - 0.5 - 0.1 * cos(X * 4), -0.95 - y)
   const art = 0.05 * smooth(-0.12, -0.08, e) + curl(X - 0.21, y - 0.2, 0.18, 0.06, 0.12, 1) + curl(z0, y + 0.24, 0.18, 0.06, 0.12)
   return max((abs(x0 + z0 * z0 * 0.5) - 0.07 - art) * 0.75, e * 0.7)
 }, 1.5, 4.85, -0.2, 0, PI / 2 , 0))
@@ -163,6 +166,6 @@ const figure = S.join(
 
 export default {
   name: 'n',
-  clay: S.join(pedestal(), S.push(figure, (x, y, z) => 0.016 * S.noise(x * 3, y * 3, z * 3))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 8.7, 2.7], triangles: 48000
+  clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.016 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 8.7, 2.7], triangles: 240000
 }

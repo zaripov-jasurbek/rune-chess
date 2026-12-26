@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, curl, pedestal} from './parts.mjs'
+import {FLOOR, pedestal} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, floor, max, min, mix, smooth} = S
 
 const TOP = 6.55 // пол площадки
@@ -12,14 +12,14 @@ const masonry = (a, y, R, h = 0.37, n = 13) => {
   const c = (a / (2 * PI)) * n + (row % 2) * 0.5 + rnd(row, 3) * 0.25, i = floor(c), u = c - i
   const id = ((i % n) + n) % n
   const e = min(min(u, 1 - u) * ((2 * PI * R) / n), min(v, 1 - v) * h)
-  return -0.075 * smooth(0.075, 0.01, e) + 0.07 * (rnd(id, row) - 0.5) - (rnd(id + 9, row) > 0.9 ? 0.06 : 0)
+  return -0.075 * smooth(0.075, 0.01, e) + 0.07 * (rnd(id, row) - 0.5) - (rnd(id + 9, row) > 0.9 ? 0.06 : 0) - 0.05 * smooth(0.1, 0.3, S.noise(a * 7, y * 5, id)) * smooth(0.13, 0.04, e) + 0.03 * S.noise(a * 14, y * 9, 2)
 }
 
 const wall = (x, y, z) => {
   const a = atan2(x, z), R = R0(y)
   const belt = 0.09 * smooth(0.11, 0.07, abs(y - 3.55)) // тяга между ярусами
   const m = masonry(a, y - 0.02, R) * (1 - smooth(0.16, 0.12, abs(y - 3.55)))
-  return max((hypot(x, z) - R - m - belt - braid(a * 1.5, y - 3.55, 0.05, 0.035)) * 0.8, y - 5.9, FLOOR - 0.05 - y)
+  return max((hypot(x, z) - R - m - belt - 0.05 * smooth(0.075, 0.055, abs(y - 3.55)) * smooth(0.25, 0.4, abs(sin(a * 14)))) * 0.8, y - 5.9, FLOOR - 0.05 - y)
 }
 
 /** Контрфорсы наискосок: два уступа со скатами */
@@ -84,7 +84,10 @@ const gate = S.near(0, 2.8, 1.6, 1.9, (() => {
     return max(min(rod, nail) * 0.9, arch(x, y, w + 0.05, y0 + 0.12, y1))
   }
   const steps = S.join(S.box(0, FLOOR + 0.05, 1.9, 0.78, 0.09, 0.4, 0.04), S.box(0, FLOOR + 0.17, 1.72, 0.66, 0.1, 0.36, 0.04))
-  return S.join(portal, bars, steps)
+  const door = S.push(S.box(0, 2.4, 1.33, 0.6, 1.2, 0.08, 0.02), (x, y) => -0.05 * smooth(0.035, 0.01, abs(((x * 4.4 + 0.5) % 1 + 1) % 1 - 0.5) / 4.4) + 0.012 * sin(x * 60 + 2 * sin(y * 4)) + 0.05 * smooth(0.08, 0.06, min(abs(y - 2.05), abs(y - 2.85))))
+  const torch = S.mirror(S.join(S.limb([0.98, 2.75, 1.35], [0.98, 2.95, 1.62], 0.05), S.push(S.limb([0.98, 2.7, 1.62], [0.98, 3.2, 1.66], 0.055, 0.12), (x, y) => 0.025 * smooth(0.04, 0.02, abs(y - 3.12)) + 0.02 * smooth(0.04, 0.02, abs(y - 2.9))),
+    S.push(S.blend(0.05, S.egg(0.98, 3.36, 1.67, 0.12, 0.17, 0.12), S.limb([0.98, 3.42, 1.67], [1.02, 3.72, 1.66], 0.08, 0.015)), (x, y, z) => 0.025 * sin(atan2(x - 0.98, z - 1.67) * 5 + y * 9))))
+  return S.join(portal, bars, steps, door, torch)
 })())
 const gateHole = (x, y, z) => max(arch(x, y, 0.56, FLOOR + 0.2, 2.75), 1.25 - z, z - 2.3)
 /** Щит с башней над воротами */
@@ -155,6 +158,6 @@ const figure = S.join(
 
 export default {
   name: 'r',
-  clay: S.join(pedestal(), S.push(figure, (x, y, z) => 0.03 * S.noise(x * 3, y * 3, z * 3))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 7.9, 2.7], triangles: 42000
+  clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.03 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 7.9, 2.7], triangles: 160000
 }

@@ -238,8 +238,8 @@ export class Statue {
 export class StatueFactory {
   constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map()) {}
   #clay = {
-    w: stone({color: 0xc4b592, scale: 2.6, bump: 0.02, crack: 0.1, ao: true, roughness: 0.8}),
-    b: stone({color: 0x6b7690, scale: 2.6, bump: 0.02, crack: 0.1, ao: true, roughness: 0.5})
+    w: stone({color: 0xc4b592, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.8}),
+    b: stone({color: 0x6b7690, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.5})
   }
   #shapes = new Map<PieceSymbol, Shape>()
   #texture = runeTexture(7, COUNT)

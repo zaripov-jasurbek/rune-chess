@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, crown, curl, flower, maiden, palm, pedestal, plait, saw, sleeve} from './parts.mjs'
+import {FLOOR, braid, cloak, crown, curl, flower, maiden, palm, pedestal, plait, saw, sleeve, sprig} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 
 const WAIST = 5.45
@@ -33,6 +33,7 @@ const bodice = S.join(
     const X = abs(x), v = y - 5.62 - 0.55 * X
     return 0.045 * smooth(0.07, 0.045, abs(X - 0.1 - (y - 5.4) * 0.22)) + (X < 0.08 + (y - 5.4) * 0.2 ? 0.035 * smooth(0.05, 0.02, abs(((y * 4 + X * 2) % 1) - 0.5) * 0.25) : 0)
       + curl(X - 0.45, y - 6.42, 0.17, 0.045, 0.105) + curl(X - 0.38, y - 6.0, 0.13, 0.045, 0.095, -1) + 0.03 * smooth(0.05, 0.03, abs(v))
+      + 0.02 * smooth(0.45, 0.25, hypot(((X * 5.5 + (Math.floor(y * 5.5) % 2) * 0.5) % 1) - 0.5, ((y * 5.5) % 1) - 0.5)) * smooth(0.2, 0.3, X)
   }),
   // высокий ворот с каймой
   S.push(S.limb([0, 6.7, -0.02], [0, 7.3, 0.03], 0.42, 0.27), (x, y, z) => 0.045 * smooth(0.05, 0.03, abs(y - 7.18)) + 0.03 * abs(cos(atan2(x, z) * 9)) * smooth(0.12, 0.08, abs(y - 7.0))),
@@ -68,20 +69,20 @@ const hair = S.near(0, 7.8, -0.1, 1.1, S.cut(S.push(S.blend(0.14,
   S.egg(0, HY - 0.22, -0.42, 0.3, 0.34, 0.26)
 ), (x, y, z) => {
   const p = atan2(y - HY + 0.5, z + 0.62) * 15 + 0.6 * sin(abs(x) * 7)
-  return smooth(0.12, 0.4, hypot(y - HY + 0.5, z + 0.62)) * (0.045 * (1 - 1.9 * abs(sin(p)) ** 0.8) + 0.012 * sin(p * 3.3))
+  return smooth(0.12, 0.4, hypot(y - HY + 0.5, z + 0.62)) * smooth(0.02, 0.2, abs(x)) * (0.05 * (abs(cos(p)) - 0.55) + 0.014 * sin(p * 5.3))
 }), S.egg(0, HY - 0.06, 0.6, 0.38, 0.52, 0.56), 0.05))
 
 const capeZ = t => mix(0.45, 0.72, smooth(0, 0.08, t)) + 1.0 * smooth(0.05, 1, t)
 const cape = cloak({
   top: 7.0, bottom: FLOOR + 0.02, folds: 7, thick: 0.085,
   rx: t => mix(0.85, 1.32, smooth(0, 0.08, t)) + 0.62 * smooth(0.1, 0.95, t), rz: capeZ,
-  open: t => mix(1.75, 1.0, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 3.55, r: 0.72, art: flower}
+  open: t => mix(1.75, 1.0, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 3.55, r: 0.72, art: flower}, field: sprig
 })
 /** Оплечье из каменных перьев в три ряда */
 const plumage = S.near(0, 6.7, 0, 1.7, (x, y, z) => {
   const s = atan2(x, -0.05 - z), a = PI - abs(s)
   const t = S.clamp((7.08 - y) / 1.05)
-  const X = mix(0.62, 1.42, t ** 0.6), Z = mix(0.5, 0.98, t ** 0.6)
+  const X = mix(0.62, 1.56, t ** 0.6), Z = mix(0.5, 0.98, t ** 0.6)
   const row = (ph, k) => { // k: сколько рядов ниже, у нижних перья длиннее
     const c = s * 4.2 + ph, u = (c - Math.round(c)) / 4.2 * X
     return [u, 6.72 - k * 0.27 - 0.27 * Math.sqrt(max(0, 1 - (u / 0.19) ** 2))]
@@ -91,7 +92,7 @@ const plumage = S.near(0, 6.7, 0, 1.7, (x, y, z) => {
     const [u, tip] = row(k % 2 ? 0.5 : 0, k)
     const h = y - tip
     if (h < 0) continue
-    top = max(top, 0.13 - 0.045 * k + 0.05 * smooth(0.12, 0.04, h) - 0.05 * smooth(0.025, 0.01, abs(u)) * smooth(0.08, 0.14, h))
+    top = max(top, 0.13 - 0.045 * k + 0.05 * smooth(0.12, 0.04, h) + 0.03 * smooth(0.03, 0.012, abs(u)) * smooth(0.05, 0.12, h) - 0.016 * (1 + sin(h * 62 - abs(u) * 60)) * smooth(0.015, 0.04, abs(u)) * smooth(0.03, 0.06, h))
     break
   }
   const low = 6.72 - 0.54 - 0.27 * Math.sqrt(max(0, 1 - (row(0, 2)[0] / 0.19) ** 2))
@@ -110,13 +111,16 @@ const tail = S.near(0, 6.3, -1.1, 2.1, S.join(
   S.push(S.limb([0, 4.85, -1.4], [0, 4.55, -1.48], 0.09, 0.15), (x, y, z) => 0.02 * sin(atan2(x, z + 1.45) * 8))
 ))
 
+const earring = S.mirror(S.join(S.ball(0.5, HY - 0.28, 0.1, 0.045), S.egg(0.5, HY - 0.42, 0.1, 0.06, 0.1, 0.06)))
+
 const figure = S.join(
+  earring,
   gown, S.near(0, 6.2, 0, 1.6, bodice), S.near(0, 5.3, 0, 1.1, girdle), S.near(0, 5.6, 0.4, 2.2, arms), hands,
   cape, plumage, clasp, tail, head, hair, crown({CY: 8.28, R: 0.56, N: 10, h: 1.3, low: 0.85})
 )
 
 export default {
   name: 'q',
-  clay: S.join(pedestal(), S.push(figure, (x, y, z) => 0.016 * S.noise(x * 3, y * 3, z * 3))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 10, 2.7], triangles: 80000
+  clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.016 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 10, 2.7], triangles: 240000
 }

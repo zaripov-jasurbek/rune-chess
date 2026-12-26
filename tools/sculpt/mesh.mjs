@@ -82,14 +82,17 @@ const polygonize = async (run, lo, hi, h) => {
 }
 
 /** Нормали и затенение щелей берём прямо из глины: мелкий рельеф переживает упрощение. */
-export const shade = (f, {pos, nor, ao, h, start, step}) => {
-  const e = h * 0.6
-  for (let i = start; i < ao.length; i += step) {
+export const shade = (f, {pos, nor, ao, edge, list, start, step}) => {
+  const e = 0.012, s = 0.045
+  const all = pos.length / 3
+  for (let q = start; q < (list ? list.length : all); q += step) {
+    const i = list ? list[q] : q
     const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]
     let a = f(x + e, y, z) - f(x - e, y, z), b = f(x, y + e, z) - f(x, y - e, z), c = f(x, y, z + e) - f(x, y, z - e)
     const l = Math.hypot(a, b, c) || 1
     a /= l; b /= l; c /= l
     nor[i * 3] = a; nor[i * 3 + 1] = b; nor[i * 3 + 2] = c
+    if (!list) continue // затенение дорогое, его считаем только для оставшихся вершин
     let dark = 0
     for (const [s, w] of [[0.06, 0.9], [0.16, 0.6], [0.4, 0.45], [0.9, 0.3]]) {
       // Небо сверху важнее, поэтому луч чуть приподнят
@@ -97,13 +100,16 @@ export const shade = (f, {pos, nor, ao, h, start, step}) => {
       dark += w * Math.max(0, Math.min(1, 1 - d / s))
     }
     ao[i] = Math.max(0.08, 1 - dark * 0.62)
+    // Кривизна: ребро больше нуля (стёрто до светлого), впадина меньше (забита пылью)
+    const lap = f(x + s, y, z) + f(x - s, y, z) + f(x, y + s, z) + f(x, y - s, z) + f(x, y, z + s) + f(x, y, z - s) - 6 * f(x, y, z)
+    edge[i] = Math.max(-1, Math.min(1, lap / s / 1.4))
   }
 }
 
 /** counts: сколько треугольников оставить в каждой копии, первая самая подробная */
 export const build = async (name, {lo, hi, h, counts}) => {
   const t0 = Date.now()
-  const crew = Array.from({length: Math.max(1, Math.min(8, availableParallelism() - 2))}, () => new Worker(new URL('./worker.mjs', import.meta.url), {workerData: name}))
+  const crew = Array.from({length: Math.max(1, Math.min(8, availableParallelism() - 2, Number(process.env.CREW ?? 8)))}, () => new Worker(new URL('./worker.mjs', import.meta.url), {workerData: name}))
   const run = job => Promise.all(crew.map((w, i) => new Promise((done, fail) => {
     w.once('error', fail)
     w.once('message', done)
@@ -111,32 +117,49 @@ export const build = async (name, {lo, hi, h, counts}) => {
   })))
   const m = await polygonize(run, lo, hi, h)
   // Упрощаем с учётом нормалей, иначе первыми пропадут складки и борода
-  const nor0 = shared(Float32Array, m.pos), ao0 = shared(Float32Array, new Float32Array(m.pos.length / 3))
-  await run((start, step) => ({kind: 'shade', pos: m.pos, nor: nor0, ao: ao0, h, start, step}))
-  await Promise.all(crew.map(w => w.terminate()))
+  const nor0 = shared(Float32Array, m.pos), [ao0, edge0] = [0, 0].map(() => shared(Float32Array, new Float32Array(m.pos.length / 3)))
+  const job = list => run((start, step) => ({kind: 'shade', pos: m.pos, nor: nor0, ao: ao0, edge: edge0, list, start, step}))
+  await job()
   await MeshoptSimplifier.ready
   await MeshoptEncoder.ready
   const pos0 = new Float32Array(m.pos)
   const nor1 = new Float32Array(nor0)
-  return counts.map(triangles => {
-    const [idx] = MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, nor1, 3, [0.35, 0.35, 0.35], null, triangles * 3, 1, [])
+  const cuts = counts.map(triangles => MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, nor1, 3, [0.35, 0.35, 0.35], null, triangles * 3, 1, [])[0])
+  const kept = new Uint8Array(m.pos.length / 3)
+  for (const idx of cuts) for (const v of idx) kept[v] = 1
+  const list = []
+  kept.forEach((k, v) => k && list.push(v))
+  await job(shared(Uint32Array, list))
+  await Promise.all(crew.map(w => w.terminate()))
+  return cuts.map(idx => {
     const [remap, count] = MeshoptEncoder.reorderMesh(idx, true, true)
-    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count)
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count), edge = new Float32Array(count)
     remap.forEach((to, from) => {
       if (to === 0xffffffff) return
       for (let c = 0; c < 3; c++) { pos[to * 3 + c] = pos0[from * 3 + c]; nor[to * 3 + c] = nor0[from * 3 + c] }
-      ao[to] = ao0[from]
+      ao[to] = ao0[from]; edge[to] = edge0[from]
     })
-    return {pos, nor, ao, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
+    faceOut(pos, nor, idx)
+    return {pos, nor, ao, edge, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
   })
+}
+
+/** Упрощение выворачивает около 1% треугольников, игра их не рисует, и на камне видны чёрные крошки. Разворачиваем по нормалям */
+const faceOut = (pos, nor, idx) => {
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3]
+    const e = [0, 1, 2].map(k => pos[b + k] - pos[a + k]), f = [0, 1, 2].map(k => pos[c + k] - pos[a + k])
+    const g = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+    if (g.reduce((d, v, k) => d + v * (nor[a + k] + nor[b + k] + nor[c + k]), 0) < 0) { const i = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = i }
+  }
 }
 
 /**
  * Файл фигуры: [вершин, индексов, байт вершин, байт индексов], 6 чисел рамки,
  * затем сжатые meshoptimizer вершины и индексы. Вершина 12 байт:
- * позиция uint16x3 (14 бит), нормаль int8x3, затенение uint8, 2 байта запаса.
+ * позиция uint16x3 (14 бит), нормаль int8x3, затенение uint8, кривизна uint8, байт запаса.
  */
-export const encode = ({pos, nor, ao, idx}) => {
+export const encode = ({pos, nor, ao, edge, idx}) => {
   const n = ao.length
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]
   for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]) }
@@ -147,6 +170,7 @@ export const encode = ({pos, nor, ao, idx}) => {
       v.setInt8(i * 12 + 6 + c, Math.round(nor[i * 3 + c] * 127))
     }
     v.setUint8(i * 12 + 9, Math.round(ao[i] * 255))
+    v.setUint8(i * 12 + 10, Math.round((edge[i] * 0.5 + 0.5) * 255))
   }
   const a = MeshoptEncoder.encodeVertexBuffer(new Uint8Array(v.buffer), n, 12)
   const b = MeshoptEncoder.encodeIndexBuffer(new Uint8Array(idx.buffer, idx.byteOffset, idx.byteLength), idx.length, 4)

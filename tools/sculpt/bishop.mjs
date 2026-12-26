@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, curl, face, fist, palm, pedestal, sleeve, whiskers} from './parts.mjs'
+import {FLOOR, braid, cloak, curl, face, fist, palm, pedestal, quatrefoil, sleeve, spark, whiskers} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 
 const HY = 7.3
@@ -21,7 +21,7 @@ const robe = (x, y, z) => {
   const X = mix(0.72, 1.36, t ** 1.2), Z = mix(0.52, 1.18, t ** 1.2), a = atan2(x, z)
   const p = a * 6 + 0.4 * sin(y * 0.7 + a * 2)
   const amp = 0.02 + 0.2 * smooth(0.25, 0.95, t)
-  const fold = amp * (1 - (1 - abs(cos(p))) ** 1.6 - 0.6)
+  const fold = amp * (1 - (1 - abs(cos(p))) ** 1.6 - 0.6) + 0.05 * S.noise(a * 9, y * 1.2, 2) * t
   const hem = 0.04 * smooth(1.82, 1.76, y) + 0.04 * smooth(0.06, 0.03, abs(y - 1.98))
   return max(((hypot(x / X, z / Z) - 1) * min(X, Z) - fold - hem - 0.12 * smooth(1.75, 1.4, y)) * 0.72, y - 6.9, FLOOR - 0.03 - y)
 }
@@ -36,7 +36,7 @@ const stole = (x, y, z) => {
   const rune = y > 2.75 && abs(v) < 0.34 ? 0.08 * smooth(0.06, 0.03, GLYPHS[((i + (x > 0 ? 2 : 0)) % 4 + 4) % 4](u, v * 0.62)) : 0
   const trim = 0.045 * smooth(-0.07, -0.045, edge) + 0.05 * smooth(0.05, 0.03, abs(y - 2.66))
   const fringe = y < 2.6 ? 0.04 * sin(u * 42) : 0
-  return max((abs(z - front + 0.15) - 0.22 - trim + rune - fringe) * 0.75, edge * 0.9, y - 6.6)
+  return max((abs(z - front + 0.15) - 0.22 - trim + rune - fringe) * 0.75, edge * 0.9, y - 6.12)
 }
 const rope = S.join(
   S.push(S.ring(0, 4.95, 0.02, 0.98, 0.11, 1.0, 0.86), (x, y, z) => 0.035 * sin(atan2(x, z) * 22 + (y - 4.95) * 16)),
@@ -48,7 +48,7 @@ const capeZ = t => mix(0.5, 0.82, smooth(0, 0.08, t)) + 0.85 * smooth(0.05, 1, t
 const cope = cloak({
   top: 6.75, bottom: FLOOR + 0.02, folds: 5, thick: 0.1,
   rx: t => mix(0.9, 1.4, smooth(0, 0.08, t)) + 0.55 * smooth(0.08, 0.95, t), rz: capeZ,
-  open: t => mix(1.6, 1.05, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 3.75, r: 0.85, art: flame}
+  open: t => mix(1.6, 1.05, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 3.75, r: 0.85, art: flame}, field: spark
 })
 /** Капюшон, откинутый на плечи: мягкие валики вокруг шеи и острый угол на спине */
 const cowl = S.near(0, 6.6, -0.1, 1.9, (x, y, z) => {
@@ -59,14 +59,16 @@ const cowl = S.near(0, 6.6, -0.1, 1.9, (x, y, z) => {
   const e = y - hem
   const fold = 0.035 * sin(abs(s) * 6 + y * 1.5) * smooth(0.25, 0.6, e)
   const trim = 0.05 * smooth(0.3, 0.27, e) + braid(s * 1.35, e - 0.155, 0.07, 0.05) + 0.035 * smooth(0.05, 0.03, e)
-  const d = abs((hypot(x / X, (z + 0.05) / Z) - 1) * min(X, Z)) - 0.11 - fold - trim
+  const row = Math.round(y / 0.34), c = s / 0.3 + (row % 2) * 0.5
+  const dots = e > 0.42 && t > 0.12 ? 0.035 * quatrefoil((c - Math.round(c)) * 0.3 * X, y - row * 0.34) * smooth(0.42, 0.5, e) : 0
+  const d = abs((hypot(x / X, (z + 0.05) / Z) - 1) * min(X, Z)) - 0.11 - fold - trim - dots
   return -S.smin(-max(d * 0.65, y - 6.95), -max(-e * 0.7, (0.25 + 0.25 * t - a) * 0.6), 0.08)
 })
 const roll = S.near(0, 6.95, 0, 1.1, S.push(S.ring(0, 6.93, -0.04, 0.55, 0.2, 1.08, 0.92), (x, y, z) => 0.05 * sin(atan2(x, z) * 5 + y * 13)))
 
 const head = S.near(0, HY, 0, 1.1, S.cut(S.join(face(HY, 0.12, 0.95, 1, 1), whiskers(HY + 0.02, 0.1, 0.35)), S.egg(0, HY - 0.36, 0.9, 0.12, 0.022, 0.1), 0.02))
 const hair = S.near(0, 7.2, -0.2, 1.3, S.cut(S.push(S.blend(0.15, S.egg(0, HY + 0.16, -0.12, 0.56, 0.52, 0.56), S.mirror(S.limb([0.46, HY + 0.1, -0.08], [0.6, HY - 0.6, -0.12], 0.15, 0.2)), S.limb([0, HY, -0.4], [0, HY - 0.6, -0.45], 0.36, 0.36)),
-  (x, y, z) => 0.045 * (1.3 - 2.2 * abs(sin(atan2(x, z) * 8 + 0.9 * sin(y * 2.6))) ** 0.8)), S.egg(0, HY - 0.1, 0.64, 0.42, 0.75, 0.6), 0.05))
+  (x, y, z) => 0.045 * (1.3 - 2.2 * abs(sin(atan2(x, z) * 8 + 0.9 * sin(y * 2.6))) ** 0.8)), S.egg(0, HY - 0.15, 0.64, 0.49, 0.84, 0.58), 0.08))
 
 /** Митра: два острых лепестка с расщелиной, посередине полоса с камнями */
 const M0 = HY + 0.36
@@ -80,7 +82,7 @@ const mitre = S.near(0, 8.4, 0, 1.3, (x, y, z) => {
   const strip = smooth(0.15, 0.13, X)
   const art = v < 0.2
     ? 0.05 * band + braid(atan2(x, Z) * 0.9, y - M0 - 0.15, 0.07, 0.045)
-    : 0.05 * strip + gem(M0 + 0.62, 0.085) + gem(M0 + 1.0, 0.07) + gem(M0 + 1.34, 0.05) + 0.055 * smooth(0.13, 0.1, edge) + curl(X - 0.36, y - M0 - 0.62, 0.17, 0.05, 0.11) + curl(X - 0.29, y - M0 - 0.98, 0.12, 0.05, 0.1, -1)
+    : 0.05 * strip + gem(M0 + 0.62, 0.085) + gem(M0 + 1.0, 0.07) + gem(M0 + 1.34, 0.05) + 0.055 * smooth(0.13, 0.1, edge) + curl(X - 0.36, y - M0 - 0.62, 0.17, 0.05, 0.11) + curl(X - 0.29, y - M0 - 0.98, 0.12, 0.05, 0.1, -1) - 0.022 * smooth(0.18, 0.05, min(abs(((X + y) * 7) % 1 - 0.5), abs((((X - y) * 7) % 1 + 1) % 1 - 0.5))) * smooth(0.17, 0.2, X) * smooth(0.13, 0.16, edge)
   const D = mix(0.62, 0.5, S.clamp(v)), W = v < 0.42 ? w : 0.72
   const q = (((X / W) ** 2.3 + (abs(Z) / D) ** 2.3) ** (1 / 2.3) - 1) * D
   const body = max((q - art) * 0.65, (X - w) * 0.55, M0 - 0.02 - y, y - M0 - 1.76)
@@ -131,6 +133,6 @@ const figure = S.join(
 
 export default {
   name: 'b',
-  clay: S.join(pedestal(), S.push(figure, (x, y, z) => 0.018 * S.noise(x * 3, y * 3, z * 3))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 9.8, 2.7], triangles: 46000
+  clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.018 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 9.8, 2.7], triangles: 240000
 }

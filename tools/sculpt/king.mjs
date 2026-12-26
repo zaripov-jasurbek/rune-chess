@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, crown as crownOf, curl, face, fist, mantle, pauldron, pedestal, saw, whiskers} from './parts.mjs'
+import {FLOOR, braid, cloak, crown as crownOf, curl, face, fist, mantle, pauldron, pedestal, quatrefoil, saw, whiskers} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 
 const HZ = 1.28 // насколько меч вынесен вперёд
@@ -108,10 +108,12 @@ const hair = S.near(0, 8.0, -0.15, 1.5, S.push(S.blend(0.15,
 
 const crown = crownOf({CY: 8.78, R: 0.66})
 
+/** Бархатная шапка внутри короны: дольки и пуговица, хорошо видна сверху */
+const cap = S.join(S.push(S.egg(0, 8.86, -0.02, 0.62, 0.5, 0.62), (x, y, z) => 0.075 * (abs(cos(atan2(x, z + 0.02) * 4)) ** 0.6 - 0.6) * smooth(0.03, 0.25, hypot(x, z + 0.02))), S.ball(0, 9.38, -0.02, 0.1))
 const cape = cloak({
   top: 7.4, bottom: FLOOR + 0.02, folds: 6, thick: 0.09,
   rx: t => mix(1.12, 1.45, smooth(0, 0.07, t)) + 0.55 * smooth(0.05, 0.9, t), rz: t => mix(0.5, 0.8, smooth(0, 0.07, t)) + 0.8 * smooth(0.05, 1, t),
-  open: t => mix(1.75, 1.12, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 4.75, r: 0.85}
+  open: t => mix(1.75, 1.12, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 4.75, r: 0.85}, field: quatrefoil
 })
 const ermine = S.near(0, 7.1, 0, 1.9, mantle({top: 7.5, drop: 1.15, rx: [0.8, 1.45], rz: [0.64, 1.12], open: t => 0.42 + 0.5 * t, cz: -0.05}))
 /** Меховой валик вокруг шеи */
@@ -125,12 +127,12 @@ const chain = (x, y, z) => S.limb([-0.5, 6.98, 1.0], [0.5, 6.98, 1.0], 0.04)(x, 
 const figure = S.join(
   S.near(0, 3.2, 0.1, 2.4, legs), S.near(0, 4.2, 0, 1.75, tassets), S.near(0, 6.2, 0, 2, torso),
   S.near(0, 6.2, 0.4, 2.5, arms), hands, sword, cape, ermine, collar, clasp, chain,
-  S.near(0, 8.2, 0, 1.6, S.join(S.cut(S.join(head, beard), mouthGap, 0.02), S.cut(hair, S.egg(0, 8.2, 0.66, 0.44, 0.78, 0.62), 0.05))), crown
+  S.near(0, 8.2, 0, 1.6, S.join(S.cut(S.join(head, beard), mouthGap, 0.02), S.cut(hair, S.egg(0, 8.15, 0.66, 0.5, 0.86, 0.6), 0.08))), S.near(0, 8.9, 0, 0.8, S.both(cap, (x, y) => 8.8 - y)), crown
 )
 
 export default {
   name: 'k',
   // Лёгкая неровность старого камня поверх всего
-  clay: S.join(pedestal(), S.push(figure, (x, y, z) => 0.022 * S.noise(x * 3, y * 3, z * 3))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 10.4, 2.7], triangles: 80000
+  clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.022 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 10.4, 2.7], triangles: 240000
 }
