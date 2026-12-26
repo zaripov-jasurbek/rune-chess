@@ -16,8 +16,12 @@ export type Act = {
   /** Длительность в секундах */
   time: number
   pose: (t: number) => Pose
-  /** Что делает жертва до удара: y, наклон и яркость */
-  victim?: (t: number) => {y: number; lean: number; shiver: number; glow: number}
+  /** Что делает жертва до удара. guard: от 0 до 1, повернулась к врагу и закрылась */
+  victim?: (t: number) => {y: number; lean: number; shiver: number; glow: number; guard: number; sway: number}
+  /** Когда клинок летит к цели: за ним тянется след */
+  swing?: readonly [from: number, hit: number]
+  /** Колдовство: сгусток света в точке sparks и кольцо при ударе */
+  magic?: boolean
   /** Разовые события: шаг поднимает пыль, на 'hit' жертва раскалывается */
   cues: readonly {at: number; cue: Cue}[]
   /** Откуда в этот миг летят искры и насколько густо */
@@ -161,11 +165,26 @@ export const walk = ({type, from: [x0, z0], to: [x1, z1], y0, face, rest, bow = 
   }
 }
 
+/** Удар до общей обработки: про защиту он ещё не знает */
+type Strike = Omit<Act, 'victim'> & {victim: (t: number) => {y: number; lean: number; shiver: number; glow: number}}
+
 /** С какого расстояния фигура бьёт */
 const REACH: Record<PieceSymbol, number> = {k: 1.02, p: 0.86, r: 1.05, n: 9, b: 2.1, q: 1.8}
 
+/** Взятие вместе с тем, что одинаково у всех: жертва поворачивается и закрывается. */
+export const attack = (way: Omit<Walk, 'face' | 'bow'> & {at: Point}): Act => {
+  const act = strike(way)
+  const hit = act.cues.find(c => c.cue === 'hit')!.at
+  const lifted = way.type === 'q' // поднятый в воздух уже не защищается, его качает
+  const guard = lifted ? track([0.1, 0], [0.45, 1], [hit - 0.6, 1], [hit - 0.35, 0.3]) : track([hit - 0.75, 0], [hit - 0.25, 1])
+  return {
+    ...act,
+    victim: t => ({...act.victim(t), guard: guard(t), sway: lifted ? 0.16 * Math.sin(t * 7) * track([hit - 0.7, 0], [hit - 0.4, 1])(t) : 0})
+  }
+}
+
 /** Взятие: подойти, ударить, встать на клетку. at это клетка жертвы (на проходе она не равна to). */
-export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'> & {at: Point}): Act => {
+const strike = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'> & {at: Point}): Strike => {
   const [x0, z0] = from
   const dx = at[0] - x0
   const dz = at[1] - z0
@@ -187,7 +206,7 @@ export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'
     const twist = track([a, 0], [hit - 0.14, -0.4], [hit, 0.35, 'rush'], [time, 0])
     const glow = track([0, 1.6], [b - 0.1, 3], [b + 0.3, 2], [time, 1])
     return {
-      time, cues: [{at: a, cue: 'step'}, {at: hit, cue: 'hit'}, {at: b, cue: 'slam'}], force: force(1.5, 2.2),
+      time, cues: [{at: a, cue: 'step'}, {at: hit, cue: 'hit'}, {at: b, cue: 'slam'}], force: force(1.5, 2.2), swing: [hit - 0.14, hit],
       pose: t => {
         const k = Math.min(1, Math.max(0, (t - a) / (b - a)))
         const p = run(t)
@@ -220,7 +239,7 @@ export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'
 
   if (type === 'r') {
     // Таран: башня откатывается, дрожит от натуги и проходит врага насквозь
-    const [wind, hit] = [ready + 0.42, ready + 0.62]
+    const [wind, hit] = [ready + 0.5, ready + 0.68]
     const {leave, time, run, yaw} = finish(hit, 0.04, 0.55)
     const push = track([ready, 0], [wind, -0.28], [hit, 0.42, 'rush'], [leave, 0.42], [time - 0.1, 0])
     const pitch = track([ready, 0], [wind, -0.2], [hit, 0.24, 'rush'], [time - 0.2, -0.05], [time, 0])
@@ -245,7 +264,7 @@ export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'
     const glow = track([0, 1.6], [wind, 4], [hit, 2.5], [time, 1])
     const tip = {x: stand[0] + ux * 0.35 - uz * 0.2, z: stand[1] + uz * 0.35 + ux * 0.2}
     return {
-      time, cues: [{at: cast, cue: 'step'}, {at: hit, cue: 'hit'}, {at: time - 0.05, cue: 'slam'}], force: force(2.4, 2.4),
+      time, cues: [{at: cast, cue: 'step'}, {at: hit, cue: 'hit'}, {at: time - 0.05, cue: 'slam'}], force: force(2.6, 2.4), magic: true,
       pose: t => ({...still, ...path(run(t), 0), y: drop(t) + y(t), yaw: rest + yaw(t), arm: arm(t), lean: lean(t), glow: glow(t)}),
       victim: t => ({y: 0, lean: track([ready, 0], [hit, -0.15])(t), shiver: t > cast ? 0.03 : 0, glow: track([cast, 1], [hit, 5])(t)}),
       sparks: t => {
@@ -267,7 +286,7 @@ export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'
     const glow = track([0, 1.6], [top, 4.5], [hit, 3], [time, 1])
     const fly = track([ready, 0], [wind, 0.6], [top, 0.72], [hit, 0, 'rush'])
     return {
-      time, cues: [{at: hit, cue: 'hit'}, {at: time - 0.05, cue: 'slam'}], force: force(0.9, 2.6),
+      time, cues: [{at: hit, cue: 'hit'}, {at: time - 0.05, cue: 'slam'}], force: force(0.9, 2.6), magic: true,
       pose: t => ({...still, ...path(run(t), 0), y: drop(t) + y(t), yaw: rest + yaw(t), arm: arm(t), lean: lean(t), glow: glow(t)}),
       victim: t => ({y: fly(t), lean: 0, shiver: t > ready ? 0.03 : 0, glow: track([ready, 1], [top, 4])(t)}),
       sparks: t => (t > ready && t < hit ? [at[0], fly(t) * 0.6, at[1], 2] : null)
@@ -276,7 +295,7 @@ export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'
 
   // Король рубит сверху двумя руками, пешка колет коротко и быстро
   const king = type === 'k'
-  const wind = ready + (king ? 0.55 : 0.32)
+  const wind = ready + (king ? 0.62 : 0.4)
   const hit = wind + (king ? 0.17 : 0.12)
   const {leave, time, run, yaw} = finish(hit, king ? 0.32 : 0.2)
   const arm = king
@@ -289,7 +308,7 @@ export const attack = ({type, from, to, y0, rest, at}: Omit<Walk, 'face' | 'bow'
   const push = track([ready, 0], [wind, king ? -0.06 : -0.12], [hit, king ? 0.12 : 0.22, 'rush'], [leave, 0.1], [time - 0.1, 0])
   const glow = track([0, 1.6], [wind, king ? 3.6 : 2.6], [time, 1])
   return {
-    time, cues: [{at: hit, cue: 'hit'}, {at: time - 0.05, cue: 'slam'}], force: king ? force(2.6, 2.2) : force(2.2, 1.6),
+    time, cues: [{at: hit, cue: 'hit'}, {at: time - 0.05, cue: 'slam'}], force: king ? force(3, 2.2) : force(2.4, 1.6), swing: [wind, hit],
     pose: t => {
       const walking = t < ready && gap > 0.02 ? Math.sin(Math.PI * Math.min(1, t / ready)) : 0
       return {

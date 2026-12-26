@@ -57,6 +57,16 @@ describe('партия', () => {
     expect(g.move('a2a3')).toBe(false)
     expect(g.merge([...MATE, 'a2a3'])).toBe('illegal')
   })
+  it('мат, пат и шах различаются', () => {
+    const play = (s: string) => new Game(s.split(' '))
+    const mate = play('e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7')
+    expect([mate.over, mate.check, mate.result()]).toEqual([true, true, 'Мат. Победили белые'])
+    // Самый короткий пат: ходов нет, но короля не бьют
+    const stale = play('e2e3 a7a5 d1h5 a8a6 h5a5 h7h5 h2h4 a6h6 a5c7 f7f6 c7d7 e8f7 d7b7 d8d3 b7b8 d3h7 b8c8 f7g6 c8e6')
+    expect([stale.over, stale.check, stale.result()]).toEqual([true, false, 'Пат. Ничья'])
+    const check = play('e2e4 f7f6 d1h5')
+    expect([check.over, check.check, check.result()]).toEqual([false, true, null])
+  })
   it('рокировка и взятие на проходе', () => {
     const g = new Game(['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6', 'a6a5', 'g1f3', 'a5a4', 'f1e2', 'a4a3', 'e1g1'])
     expect(g.piece('d5')).toBeUndefined()

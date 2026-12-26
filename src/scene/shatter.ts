@@ -132,18 +132,19 @@ export class Debris {
       mesh.scale.setScalar(scale)
       this.root.add(mesh)
       const out = mesh.position.clone().sub(from.position)
-      const high = 0.45 + Math.min(1, out.y / 1.2) * 0.75 // верх летит дальше постамента
+      const high = 0.12 + Math.min(1, out.y / 0.9) * 0.95 // верх сносит ударом, постамент оседает грудой
       const rnd = () => Math.random() - 0.5
       this.#pieces.push({
         mesh, r: Math.max(0.04, c.size * scale * 0.6), age: 0, life: 1.7 + Math.random() * 0.9,
         v: new THREE.Vector3(
-          force.x * high + out.x * 3 + rnd() * 1.4, force.up * (0.4 + Math.random() * 0.8), force.z * high + out.z * 3 + rnd() * 1.4),
-        spin: new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(14)
+          force.x * high + out.x * 2.2 + rnd() * high, force.up * high * (0.5 + Math.random() * 0.7), force.z * high + out.z * 2.2 + rnd() * high),
+        spin: new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(4 + 12 * high)
       })
     }
   }
 
-  update(dt: number) {
+  /** plough: статуя, которая встаёт на клетку, она расталкивает груду постаментом */
+  update(dt: number, plough?: THREE.Vector3) {
     const turn = new THREE.Quaternion()
     const axis = new THREE.Vector3()
     this.#pieces = this.#pieces.filter(p => {
@@ -151,6 +152,18 @@ export class Debris {
       p.age += dt
       v.y -= 9.5 * dt
       mesh.position.addScaledVector(v, dt)
+      if (plough && plough.y < 0.3 && mesh.position.y < 0.5) {
+        const [dx, dz] = [mesh.position.x - plough.x, mesh.position.z - plough.z]
+        const d = Math.hypot(dx, dz) || 1
+        const deep = 0.42 + p.r - d
+        if (deep > 0) {
+          const push = Math.min(deep, dt * 3.5)
+          mesh.position.x += (dx / d) * push
+          mesh.position.z += (dz / d) * push
+          v.x += (dx / d) * dt * 8
+          v.z += (dz / d) * dt * 8
+        }
+      }
       const over = Math.abs(mesh.position.x) < EDGE && Math.abs(mesh.position.z) < EDGE
       const sink = Math.max(0, p.age - p.life) // полежал и ушёл в камень
       if (over && mesh.position.y > -0.6 && mesh.position.y < p.r - sink * 0.6) {

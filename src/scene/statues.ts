@@ -5,6 +5,7 @@ import type {Pose} from './acts'
 import {CLAY} from './figure'
 import {type Chunk, shatter} from './shatter'
 import {type Bend, bendShadow, runeMaterial, runeTexture, stone, type StoneOptions} from './stone'
+import {JOINT} from './swing'
 
 type Pt = readonly [r: number, y: number]
 type G = THREE.BufferGeometry
@@ -201,9 +202,6 @@ export const LOOK = {
   w: {stone: 0xbb9a63, rune: 0xff8a14},
   b: {stone: 0x3b4560, rune: 0x2f9bff}
 } as const
-/** Плечо, вокруг которого движется рука с оружием, размеры из tools/sculpt: [высота, вперёд] */
-const JOINT: Partial<Record<PieceSymbol, [number, number]>> = {k: [6.85, 0], q: [6.62, 0], b: [6.4, 0], n: [6.02, -0.42], p: [4.5, -0.05]}
-
 const DANGER = new THREE.Color(0xff2a12)
 
 /** Одна фигура: каменное тело и светящиеся руны с собственной яркостью. */
@@ -253,6 +251,11 @@ export class Statue {
     this.root.position.set(p.x, p.y + edge, p.z)
     this.root.rotation.set(-p.pitch, p.yaw, -p.roll)
     this.glow = p.glow
+  }
+  /** Где статуя окажется в этой позе (для следа от клинка) */
+  static place(p: Pose) {
+    return new THREE.Matrix4().compose(
+      new THREE.Vector3(p.x, p.y, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(-p.pitch, p.yaw, -p.roll, 'YXZ')), new THREE.Vector3(SIZE, SIZE, SIZE))
   }
   /** Движение закончено: обычный камень, ровная стойка */
   relax() {
@@ -317,7 +320,7 @@ export class StatueFactory {
   /** Куски расколотой фигуры, считаем один раз на вид */
   chunks(type: PieceSymbol) {
     let c = this.#chunks.get(type)
-    if (!c) this.#chunks.set(type, (c = shatter(this.shape(type).body, type === 'p' ? 16 : 26)))
+    if (!c) this.#chunks.set(type, (c = shatter(this.shape(type).body, type === 'p' ? 20 : 32)))
     return c
   }
   dispose() {

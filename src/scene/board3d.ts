@@ -6,12 +6,13 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js'
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type {BoardOptions, BoardView} from '../board'
 import {askPromotion} from '../promo'
-import {type Act, attack, type Cue, walk} from './acts'
+import {type Act, attack, type Cue, heading, turnTo, walk} from './acts'
 import {loadFigures} from './figure'
-import {Particles} from './particles'
+import {Dust, Grit, Sparks} from './particles'
 import {resolveTap, squareToXZ, xzToSquare} from './pick'
 import {Debris} from './shatter'
 import {LOOK, SIZE, Statue, StatueFactory} from './statues'
+import {Swing} from './swing'
 import {Temple} from './temple'
 
 type Tween = {t: number; time: number; step: (k: number) => void; end?: () => void}
@@ -19,6 +20,9 @@ type Mark = 'select' | 'move' | 'capture' | 'last' | 'check'
 
 const ease = (k: number) => k * k * (3 - 2 * k)
 const FOV = 30
+/** Как высоко фигура поднимает руку с оружием, закрываясь от удара */
+const GUARD = {k: 1.5, q: 1.2, b: 0.45, n: 0.5, r: 0, p: 1.3} as const
+const FLINT = new THREE.Color(1, 0.86, 0.7)
 const PITCH = 0.98 // около 56° над горизонтом
 
 export class Board3D implements BoardView {
@@ -36,12 +40,24 @@ export class Board3D implements BoardView {
   #marks = new THREE.Group()
   #markMat: Record<Mark, THREE.MeshBasicMaterial>
   #markGeo = new THREE.PlaneGeometry(0.98, 0.98).rotateX(-Math.PI / 2)
-  #dust = new Particles({count: 320, color: 0xa8967a, size: 0.26, opacity: 0.32, gravity: 0.5})
-  #sparks = new Particles({count: 480, size: 0.13, opacity: 1, gravity: 4, glow: true})
+  #dust = new Dust()
+  #sparks = new Sparks()
+  #grit = new Grit()
+  #swing = new Swing()
   #sparkColor = {w: new THREE.Color(LOOK.w.rune).multiplyScalar(2.2), b: new THREE.Color(LOOK.b.rune).multiplyScalar(2.2)}
   #debris = new Debris()
   /** Кольцо от удара, одно на всю доску */
   #wave: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+  /** Сгусток света: колдовство слона и вспышка в миг удара */
+  #flash: THREE.Sprite
+  /** Кто идёт на клетку по обломкам */
+  #plough: Statue | null = null
+  /** Наезд камеры на бой: где камера сейчас и куда плавно идёт */
+  #zoom = {x: 0, z: 0, k: 0}
+  #focus: {x: number; z: number; k: number} = {x: 0, z: 0, k: 0}
+  #fit = {dir: new THREE.Vector3(), dist: 20, mid: 0}
+  /** Сколько ещё длится замедление после удара, секунды */
+  #slowmo = 0
   #selected: Square | null = null
   #shown: readonly string[] = []
   #raf = 0
@@ -94,7 +110,10 @@ export class Board3D implements BoardView {
     this.#wave = new THREE.Mesh(this.#markGeo, mat(ring, 0xffffff, 1))
     this.#wave.renderOrder = 2
     this.#wave.visible = false
-    this.#scene.add(this.#wave, this.#dust.points, this.#sparks.points, this.#debris.root)
+    this.#flash = new THREE.Sprite(new THREE.SpriteMaterial({map: this.#markTexture('glow'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}))
+    this.#flash.renderOrder = 5
+    this.#flash.frustumCulled = false
+    this.#scene.add(this.#wave, this.#dust.object, this.#sparks.object, this.#grit.object, this.#swing.object, this.#flash, this.#debris.root)
 
     const target = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4})
     this.#composer = new EffectComposer(r, target)
@@ -139,7 +158,6 @@ export class Board3D implements BoardView {
     const h = this.el.clientHeight
     const free = Math.max(120, h - this.#insets.top - this.#insets.bottom)
     const side = this.o.me === 'w' ? 0 : Math.PI
-    const cam = this.#camera
     const dir = new THREE.Vector3(
       Math.sin(side + this.#yaw) * Math.cos(PITCH), Math.sin(PITCH), Math.cos(side + this.#yaw) * Math.cos(PITCH))
     // Подбираем расстояние, при котором рама доски и головы статуй видны целиком.
@@ -167,24 +185,51 @@ export class Board3D implements BoardView {
       else lo = d
       mid = (top + bottom) / 2
     }
-    cam.position.copy(dir).multiplyScalar(hi)
-    cam.lookAt(0, 0, 0)
-    const shift = (this.#insets.bottom - this.#insets.top) / 2 - (mid / (2 * tan)) * h
-    cam.setViewOffset(w, h, 0, shift, w, h)
-    cam.updateProjectionMatrix()
+    this.#fit = {dir, dist: hi, mid: (mid / (2 * tan)) * h}
     const fog = this.#scene.fog as THREE.Fog
     fog.near = hi + 3
     fog.far = hi + 21
+    this.#dust.scale = (h * this.#ratio) / (2 * tan)
+    this.#place()
+  }
+
+  /** Ставит камеру: общий вид, а во время боя ближе к нему. Направление взгляда не меняется. */
+  #place() {
+    const w = this.el.clientWidth
+    const h = this.el.clientHeight
+    const {dir, dist, mid} = this.#fit
+    const {x, z, k} = this.#zoom
+    const cam = this.#camera
+    const look = new THREE.Vector3(x, 0.35, z).multiplyScalar(k * 0.8)
+    cam.position.copy(dir).multiplyScalar(dist * (1 - 0.48 * k)).add(look)
+    cam.lookAt(look)
+    const shift = (this.#insets.bottom - this.#insets.top) / 2 - mid * (1 - k)
+    cam.setViewOffset(w, h, 0, shift, w, h)
+    cam.updateProjectionMatrix()
   }
 
   #frame = (now: number) => {
     this.#raf = requestAnimationFrame(this.#frame)
-    const busy = this.#tweens.size > 0 || this.#yaw !== 0 || this.#shake > 0 || this.#debris.alive
+    const busy = this.#tweens.size > 0 || this.#yaw !== 0 || this.#zoom.k > 0 || this.#shake > 0 || this.#debris.alive || this.#dust.object.visible || this.#grit.object.visible
     const gap = now - this.#last
     // В покое хватает 30 кадров: телефон меньше греется.
     if (!busy && gap < 30) return
     this.#last = now
-    const dt = Math.min(gap / 1000, 0.1)
+    let dt = Math.min(gap / 1000, 0.1)
+    const [cam, goal] = [this.#zoom, this.#focus]
+    if (cam.k || goal.k) {
+      const step = 1 - Math.exp(-dt * (goal.k ? 4.5 : 3.5))
+      if (cam.k < 0.01 && goal.k) Object.assign(cam, {x: goal.x, z: goal.z})
+      for (const c of ['x', 'z', 'k'] as const) cam[c] += (goal[c] - cam[c]) * step
+      if (!goal.k && cam.k < 0.003) cam.k = 0
+      this.#place()
+    }
+    if (this.#slowmo > 0) {
+      // Миг удара почти замирает, потом время разгоняется
+      const k = this.#slowmo
+      this.#slowmo -= dt
+      dt *= k > 0.22 ? 0.05 : k > 0.1 ? 0.25 : 0.55
+    }
     this.#time += dt
     this.frameMs += (gap - this.frameMs) * 0.05
     if (busy) this.#adapt(gap)
@@ -199,13 +244,14 @@ export class Board3D implements BoardView {
       }
     }
     if (this.#tweens.size || this.#debris.alive) this.#renderer.shadowMap.needsUpdate = true
-    this.#debris.update(dt)
+    this.#debris.update(dt, this.#plough?.root.position)
     for (const s of this.#statues.values()) s.update(this.#time)
     for (const s of this.#dying) s.update(this.#time)
     this.#markMat.capture.opacity = 0.75 + 0.25 * Math.sin(this.#time * 5)
     this.#temple.update(this.#time, dt)
     this.#dust.update(dt)
     this.#sparks.update(dt)
+    this.#grit.update(dt)
     if (!this.#dragging && this.#yaw) {
       this.#yaw *= Math.exp(-dt * 5)
       if (Math.abs(this.#yaw) < 0.002) this.#yaw = 0
@@ -243,7 +289,10 @@ export class Board3D implements BoardView {
     this.#statues.clear()
     this.#dying.clear()
     this.#debris.clear()
-    this.#wave.visible = false
+    this.#wave.visible = this.#swing.object.visible = this.#flash.visible = false
+    this.#plough = null
+    this.#slowmo = 0
+    this.#focus.k = 0
     for (const p of this.o.game.pieces()) {
       const s = this.#factory.make(p.type, p.color)
       this.#stand(s, p.square)
@@ -280,6 +329,7 @@ export class Board3D implements BoardView {
       t.step(1)
       t.end?.()
     }
+    this.#slowmo = 0 // доигранный удар не должен тормозить следующий ход
   }
 
   #tween(time: number, step: (k: number) => void, end?: () => void) {
@@ -293,6 +343,9 @@ export class Board3D implements BoardView {
     let trail = 0
     const color = this.#sparkColor[s.color]
     const home = victim?.root.position.clone()
+    const start = s.root.position
+    if (home) this.#focus = {x: home.x, z: home.z, k: 1}
+    const toEnemy = victim && home ? turnTo(victim.yaw, heading(start.x - home.x, start.z - home.z)) : 0
     this.#tween(act.time, k => {
       const t = k * act.time
       const p = act.pose(t)
@@ -301,19 +354,26 @@ export class Board3D implements BoardView {
         const v = act.victim(t)
         victim.pose({
           x: home.x + Math.sin(t * 71) * v.shiver, y: v.y, z: home.z + Math.sin(t * 83) * v.shiver,
-          yaw: victim.yaw, pitch: 0, roll: 0, twist: 0, arm: 0, lean: v.lean, glow: v.glow
+          yaw: victim.yaw + toEnemy * v.guard, pitch: 0, roll: v.sway, twist: 0, arm: GUARD[victim.type] * v.guard, lean: v.lean, glow: v.glow
         })
       }
+      if (act.swing) this.#swing.draw(s.type, act.pose, Statue.place, t, act.swing[0], act.swing[1], this.#sparkColor[s.color])
       // Искры и пыль сыплются равномерно, сколько бы кадров ни было
       trail += Math.min(0.05, last < 0 ? 0 : t - last)
       last = t
       const from = act.sparks?.(t)
       for (; trail > 0.012; trail -= 0.012) {
-        if (from) this.#spark(from[0], from[1], from[2], from[3], 0.5, color)
-        else if (act.grinds && Math.random() < 0.5) this.#puff(p.x, p.z, 1)
+        if (from && act.magic) this.#spark(from[0], from[1], from[2], from[3], 0.9, color)
+        else if ((from || act.grinds) && Math.random() < 0.22) this.#puff(p.x, p.z, 1, 0.6)
+      }
+      if (act.magic && !this.#wave.visible) {
+        this.#flash.visible = !!from
+        if (from) this.#glow(from[0], from[1], from[2], 0.55 + 0.12 * Math.sin(t * 40), 0.8, color)
       }
       for (; done < act.cues.length && t >= act.cues[done]!.at; done++) on(act.cues[done]!.cue, p.x, p.z)
     }, () => {
+      this.#plough = null
+      this.#focus.k = 0
       s.relax()
       end()
     })
@@ -349,31 +409,58 @@ export class Board3D implements BoardView {
     const heavy = s.type === 'r' || s.type === 'k' || s.type === 'n'
     this.#perform(s, act, (cue, x, z) => {
       if (cue === 'hit') {
-        if (victim) this.#smash(victim, act.force ?? {x: 0, z: 0, up: 2}, s.color)
+        if (victim) this.#smash(victim, act.force ?? {x: 0, z: 0, up: 2}, s.color, !!act.magic)
+        this.#plough = s
         return
       }
-      this.#puff(x, z, cue === 'slam' ? 26 : 8)
+      this.#puff(x, z, cue === 'slam' ? (heavy ? 14 : 9) : 3, cue === 'slam' ? 1 : 0.6)
       this.#shake = Math.max(this.#shake, cue === 'slam' ? (heavy ? 1 : 0.7) : 0.3)
     }, finish, victim)
   }
 
   /** Удар достиг цели: статуя раскалывается, руны вспыхивают и гаснут. */
-  #smash(victim: Statue, force: {x: number; z: number; up: number}, by: Color) {
+  #smash(victim: Statue, force: {x: number; z: number; up: number}, by: Color, magic: boolean) {
     const {x, y, z} = victim.root.position
+    const tall = this.#factory.shape(victim.type).height * SIZE
     this.#debris.burst(this.#factory.chunks(victim.type), victim.stone, victim.root, force)
     this.#remove(victim)
-    this.#spark(x, y + 0.6, z, 70, 3.2, this.#sparkColor[by])
-    this.#spark(x, y + 0.3, z, 45, 2.4, this.#sparkColor[victim.color])
-    this.#puff(x, z, 80)
-    this.#shake = 1.7
+    const color = this.#sparkColor[by]
+    this.#spark(x, y + tall * 0.55, z, magic ? 60 : 34, 3.6, color)
+    // Крошка и пыль летят туда же, куда удар
+    const stone = (victim.stone as THREE.MeshStandardMaterial).color
+    const rnd = () => Math.random() - 0.5
+    for (let i = 0; i < 90; i++) {
+      const h = Math.random()
+      this.#grit.emit(x + rnd() * 0.5, y + h * tall, z + rnd() * 0.5,
+        force.x * h * 1.3 + rnd() * 3, 0.6 + Math.random() * 3, force.z * h * 1.3 + rnd() * 3, stone)
+    }
+    for (let i = 0; i < 22; i++) {
+      const h = Math.random()
+      this.#dust.emit(x + rnd() * 0.4, y + 0.1 + h * tall * 0.8, z + rnd() * 0.4,
+        force.x * h * 0.9 + rnd() * 1.6, rnd() * 1.2, force.z * h * 0.9 + rnd() * 1.6, 0.35 + Math.random() * 0.35, 0.6, 1.1 + Math.random() * 1.1)
+    }
+    this.#puff(x, z, 24, 1.7)
+    this.#shake = 1.8
+    this.#slowmo = 0.3
     const wave = this.#wave
     wave.position.set(x, 0.03, z)
-    wave.material.color.copy(this.#sparkColor[by])
+    wave.material.color.copy(color)
     wave.visible = true
-    this.#tween(0.45, k => {
-      wave.scale.setScalar(0.5 + 1.7 * (1 - (1 - k) ** 2))
-      wave.material.opacity = 0.45 * (1 - k) ** 2
-    }, () => { wave.visible = false })
+    wave.material.opacity = 0
+    this.#tween(0.4, k => {
+      wave.scale.setScalar(0.5 + 1.9 * (1 - (1 - k) ** 2))
+      if (magic) wave.material.opacity = 0.4 * (1 - k) ** 2
+      this.#flash.visible = k < 0.5
+      // Колдовство вспыхивает огнём, от камня только короткий белёсый отблеск
+      if (magic) this.#glow(x, y + tall * 0.5, z, 1 + k * 2, 0.6 * Math.max(0, 1 - k * 2) ** 2, color)
+      else this.#glow(x, y + tall * 0.6, z, 0.9, 0.35 * Math.max(0, 1 - k * 12), FLINT)
+    }, () => { wave.visible = this.#flash.visible = false })
+  }
+  #glow(x: number, y: number, z: number, size: number, power: number, color: THREE.Color) {
+    this.#flash.position.set(x, y, z)
+    this.#flash.scale.setScalar(size)
+    this.#flash.material.color.copy(color)
+    this.#flash.material.opacity = power
   }
   #remove(s: Statue) {
     this.#dying.delete(s)
@@ -552,14 +639,22 @@ export class Board3D implements BoardView {
 
   // ---------- мелочи ----------
 
-  #markTexture(kind: 'ring' | 'dot' | 'slab') {
+  #markTexture(kind: 'ring' | 'dot' | 'slab' | 'glow') {
     const c = document.createElement('canvas')
     c.width = c.height = 128
     const g = c.getContext('2d')!
     g.strokeStyle = g.fillStyle = '#fff'
     g.shadowColor = '#fff'
     g.shadowBlur = 12
-    if (kind === 'dot') {
+    if (kind === 'glow') {
+      const f = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+      f.addColorStop(0, '#fff')
+      f.addColorStop(0.25, '#fff8')
+      f.addColorStop(1, '#fff0')
+      g.shadowBlur = 0
+      g.fillStyle = f
+      g.fillRect(0, 0, 128, 128)
+    } else if (kind === 'dot') {
       g.beginPath()
       g.arc(64, 64, 17, 0, 7)
       g.fill()
@@ -581,11 +676,13 @@ export class Board3D implements BoardView {
     return new THREE.CanvasTexture(c)
   }
 
-  #puff(x: number, z: number, count: number) {
+  /** Пыль из-под постамента: расходится по плитам кольцом */
+  #puff(x: number, z: number, count: number, power = 1) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * 6.28
-      const v = 0.4 + Math.random() * 1.1
-      this.#dust.emit(x + Math.cos(a) * 0.3, 0.05, z + Math.sin(a) * 0.3, Math.cos(a) * v, 0.3 + Math.random() * 0.8, Math.sin(a) * v, 0.6 + Math.random() * 0.7)
+      const v = power * (0.7 + Math.random() * 1.3)
+      this.#dust.emit(x + Math.cos(a) * 0.34, 0.06 + Math.random() * 0.06, z + Math.sin(a) * 0.34,
+        Math.cos(a) * v, 0.05 + Math.random() * 0.25, Math.sin(a) * v, 0.2 + Math.random() * 0.22, 0.42, 0.7 + Math.random() * 0.8)
     }
   }
   #spark(x: number, y: number, z: number, count: number, speed: number, color: THREE.Color) {
@@ -594,7 +691,7 @@ export class Board3D implements BoardView {
       const up = Math.random() * 1.6 - 0.4
       const v = speed * (0.4 + Math.random() * 0.9)
       const r = 0.12
-      this.#sparks.emit(x + Math.cos(a) * r, y + up * r, z + Math.sin(a) * r, Math.cos(a) * v, up * v, Math.sin(a) * v, 0.3 + Math.random() * 0.6, color)
+      this.#sparks.emit(x + Math.cos(a) * r, y + up * r, z + Math.sin(a) * r, Math.cos(a) * v, up * v, Math.sin(a) * v, 0.12 + Math.random() * 0.3, color)
     }
   }
 
@@ -606,12 +703,17 @@ export class Board3D implements BoardView {
     s.root.traverse(o => { o.frustumCulled = false })
     this.#scene.add(s.root)
     // По одной точке далеко за краем зала
-    for (const p of [this.#dust, this.#sparks]) p.emit(99, 0, 0, 0, 0, 0, 0.5)
+    this.#dust.emit(99, 0, 0, 0, 0, 0, 1, 1, 0.5)
+    this.#sparks.emit(99, 0, 0, 0, 0, 0, 0.5, this.#sparkColor.w)
+    this.#grit.emit(99, 0, 0, 0, 0, 0, new THREE.Color(1, 1, 1))
+    this.#swing.object.visible = this.#flash.visible = true
+    this.#glow(99, 0, 0, 1, 1, this.#sparkColor.w)
     const types = ['p', 'n', 'b', 'r', 'q'] as const
     let i = 0
     const next = () => {
       if (this.#abort.signal.aborted) return
       if (!i) {
+        if (!this.#tweens.size) this.#swing.object.visible = this.#flash.visible = false
         // Первый кадр рисует тени ещё без света, поэтому шейдер тени собираем ещё раз
         s.root.traverse(o => { if (o.customDepthMaterial) o.customDepthMaterial.needsUpdate = true })
         this.#renderer.shadowMap.needsUpdate = true
@@ -628,6 +730,7 @@ export class Board3D implements BoardView {
     this.#resize.disconnect()
     this.#tweens.clear()
     this.#warmed?.dispose()
+    this.#dust.dispose()
     for (const s of [...this.#statues.values(), ...this.#dying]) s.dispose()
     this.#factory.dispose()
     this.#scene.traverse(o => {

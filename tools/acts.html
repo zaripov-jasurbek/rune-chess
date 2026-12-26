@@ -3,6 +3,7 @@
 <canvas id="s"></canvas>
 <script type="module">
 // Раскадровка хода: /tools/acts.html?moves=e2e4,d7d5,e4d5&t=0.3,0.6,0.9&zoom=1&at=dx,dy
+// С &full виден весь экран, как в телефоне: камера во время боя подъезжает сама.
 // Последний ход в moves играется, t это секунды от его начала. &me=b смотреть за чёрных.
 import {Board3D} from '/src/scene/board3d.ts'
 import {Game} from '/src/game.ts'
@@ -20,15 +21,18 @@ const tick = ms => { now += ms; const f = frame; f(now) }
 
 const game = new Game(moves)
 const board = await Board3D.open({game, me: q.get('me') ?? 'w', canMove: () => true, onMove() {}})
+const full = q.has('full')
+if (full) board.el.style.cssText = 'width:600px;height:760px'
 document.body.append(board.el)
 await new Promise(r => setTimeout(r, 1800)) // размер и подготовка кусков
+while (board.el.querySelector('canvas').width < 100) await new Promise(r => setTimeout(r, 100))
 for (let i = 0; i < 4; i++) tick(33)
 if (!game.move(uci)) throw new Error('Ход не по правилам')
 board.render()
 
 const sheet = document.querySelector('#s'), g = sheet.getContext('2d')
 sheet.width = innerWidth; sheet.height = innerHeight
-const cols = Math.min(4, times.length), rows = Math.ceil(times.length / cols)
+const cols = Math.min(full ? Number(q.get('cols') ?? 5) : 4, times.length), rows = Math.ceil(times.length / cols)
 const w = innerWidth / cols, h = innerHeight / rows
 const view = board.el.querySelector('canvas'), box = view.getBoundingClientRect(), k = view.width / box.width
 const [px, py] = board.where(uci.slice(2, 4), 0.6)
@@ -42,7 +46,10 @@ times.forEach((until, i) => {
     t += d
   }
   const X = (i % cols) * w, Y = Math.floor(i / cols) * h, sw = (w / zoom) * k, sh = (h / zoom) * k
-  g.drawImage(view, (px - box.left + dx) * k - sw / 2, (py - box.top + dy) * k - sh / 2, sw, sh, X, Y, w - 2, h - 2)
+  if (full) {
+    const s = Math.max(w / view.width, h / view.height)
+    g.drawImage(view, (view.width - w / s) / 2, (view.height - h / s) / 2, w / s, h / s, X, Y, w - 2, h - 2)
+  } else g.drawImage(view, (px - box.left + dx) * k - sw / 2, (py - box.top + dy) * k - sh / 2, sw, sh, X, Y, w - 2, h - 2)
   g.fillStyle = '#fff'; g.font = '16px sans-serif'; g.fillText(until.toFixed(2), X + 6, Y + 18)
 })
 Object.assign(window, {board, game, tick})
