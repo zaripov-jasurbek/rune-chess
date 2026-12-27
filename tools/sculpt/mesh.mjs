@@ -84,7 +84,7 @@ const polygonize = async (run, lo, hi, h) => {
 }
 
 /** Нормали и затенение щелей берём прямо из глины: мелкий рельеф переживает упрощение. */
-export const shade = (f, {pos, nor, ao, edge, list, start, step}) => {
+export const shade = (f, metal, {pos, nor, ao, edge, gold, list, start, step}) => {
   const e = 0.012, s = 0.045
   const all = pos.length / 3
   for (let q = start; q < (list ? list.length : all); q += step) {
@@ -94,6 +94,7 @@ export const shade = (f, {pos, nor, ao, edge, list, start, step}) => {
     const l = Math.hypot(a, b, c) || 1
     a /= l; b /= l; c /= l
     nor[i * 3] = a; nor[i * 3 + 1] = b; nor[i * 3 + 2] = c
+    if (!list) gold[i] = metal ? smooth(0.06, 0.02, metal(x, y, z)) : 0
     if (!list) continue // затенение дорогое, его считаем только для оставшихся вершин
     let dark = 0
     for (const [s, w] of [[0.06, 0.9], [0.16, 0.6], [0.4, 0.45], [0.9, 0.3]]) {
@@ -119,14 +120,16 @@ export const build = async (name, {lo, hi, h, counts}) => {
   })))
   const m = await polygonize(run, lo, hi, h)
   // Упрощаем с учётом нормалей, иначе первыми пропадут складки и борода
-  const nor0 = shared(Float32Array, m.pos), [ao0, edge0] = [0, 0].map(() => shared(Float32Array, new Float32Array(m.pos.length / 3)))
-  const job = list => run((start, step) => ({kind: 'shade', pos: m.pos, nor: nor0, ao: ao0, edge: edge0, list, start, step}))
+  const nor0 = shared(Float32Array, m.pos), [ao0, edge0, gold0] = [0, 0, 0].map(() => shared(Float32Array, new Float32Array(m.pos.length / 3)))
+  const job = list => run((start, step) => ({kind: 'shade', pos: m.pos, nor: nor0, ao: ao0, edge: edge0, gold: gold0, list, start, step}))
   await job()
   await MeshoptSimplifier.ready
   await MeshoptEncoder.ready
   const pos0 = new Float32Array(m.pos)
-  const nor1 = new Float32Array(nor0)
-  const cuts = counts.map(triangles => MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, nor1, 3, [0.35, 0.35, 0.35], null, triangles * 3, 1, [])[0])
+  // Граница металла держится так же крепко, как складки
+  const nor1 = new Float32Array(gold0.length * 4)
+  gold0.forEach((g, i) => nor1.set([nor0[i * 3], nor0[i * 3 + 1], nor0[i * 3 + 2], g], i * 4))
+  const cuts = counts.map(triangles => MeshoptSimplifier.simplifyWithAttributes(m.idx, pos0, 3, nor1, 4, [0.35, 0.35, 0.35, 0.3], null, triangles * 3, 1, [])[0])
   const kept = new Uint8Array(m.pos.length / 3)
   for (const idx of cuts) for (const v of idx) kept[v] = 1
   const list = []
@@ -135,14 +138,14 @@ export const build = async (name, {lo, hi, h, counts}) => {
   await Promise.all(crew.map(w => w.terminate()))
   return cuts.map(idx => {
     const [remap, count] = MeshoptEncoder.reorderMesh(idx, true, true)
-    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count), edge = new Float32Array(count)
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), ao = new Float32Array(count), edge = new Float32Array(count), gold = new Float32Array(count)
     remap.forEach((to, from) => {
       if (to === 0xffffffff) return
       for (let c = 0; c < 3; c++) { pos[to * 3 + c] = pos0[from * 3 + c]; nor[to * 3 + c] = nor0[from * 3 + c] }
-      ao[to] = ao0[from]; edge[to] = edge0[from]
+      ao[to] = ao0[from]; edge[to] = edge0[from]; gold[to] = gold0[from]
     })
     faceOut(pos, nor, idx)
-    return {pos, nor, ao, edge, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
+    return {pos, nor, ao, edge, gold, idx, info: {full: m.idx.length / 3, triangles: idx.length / 3, vertices: count, sec: (Date.now() - t0) / 1000}}
   })
 }
 
@@ -172,16 +175,16 @@ export const armWeight = (arm, x, y, z) => {
 /**
  * Файл фигуры: [вершин, индексов, байт вершин, байт индексов], 6 чисел рамки,
  * затем сжатые meshoptimizer вершины и индексы. Вершина 12 байт:
- * позиция uint16x3 (14 бит), нормаль int8x3, затенение uint8, кривизна uint8, рука с оружием uint8.
+ * позиция uint16x3 (14 бит, в двух старших битах x доля металла 0..3), нормаль int8x3, затенение uint8, кривизна uint8, рука с оружием uint8.
  */
-export const encode = ({pos, nor, ao, edge, idx}, arm) => {
+export const encode = ({pos, nor, ao, edge, gold, idx}, arm) => {
   const n = ao.length
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]
   for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]) }
   const v = new DataView(new ArrayBuffer(n * 12))
   for (let i = 0; i < n; i++) {
     for (let c = 0; c < 3; c++) {
-      v.setUint16(i * 12 + c * 2, Math.round(((pos[i * 3 + c] - lo[c]) / (hi[c] - lo[c])) * 16383), true)
+      v.setUint16(i * 12 + c * 2, Math.round(((pos[i * 3 + c] - lo[c]) / (hi[c] - lo[c])) * 16383) | (c ? 0 : Math.round(gold[i] * 3) << 14), true)
       v.setInt8(i * 12 + 6 + c, Math.round(nor[i * 3 + c] * 127))
     }
     v.setUint8(i * 12 + 9, Math.round(ao[i] * 255))

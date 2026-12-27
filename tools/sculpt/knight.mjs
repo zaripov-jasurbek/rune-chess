@@ -1,10 +1,11 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, curl, fist, flower, pauldron, pedestal, quilt, saw} from './parts.mjs'
+import {FLOOR, arc, gilding, braid, cloak, curl, fist, flower, pauldron, pedestal, saw} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 const other = f => (x, y, z) => f(-x, y, z)
 const path = (pts, k = 0.08) => S.blend(k, ...pts.slice(1).map((p, i) => S.limb(pts[i].slice(0, 3), p.slice(0, 3), pts[i][3], p[3])))
 
 // ---- конь ----
+const hemOf = a => 2.12 + 0.17 * abs(sin(a * 6)) + 0.6 * smooth(0.62, 0.1, abs(a)) // спереди вырез, видно ноги
 /** Попона: тяжёлая ткань до колен, фестоны по краю, цветок на боку */
 const caparison = (x, y, z) => {
   const t = S.clamp((4.7 - y) / 2.5), cz = -0.12
@@ -16,13 +17,12 @@ const caparison = (x, y, z) => {
   const calm = side ? smooth(size * 1.5, size, hypot(u, v)) : 0
   const p = a * 8 + 0.4 * sin(y * 1.1 + a * 3)
   const fold = (0.04 + 0.2 * smooth(0.15, 1, t)) * (1 - (1 - abs(cos(p))) ** 1.6 - 0.6) * (1 - calm)
-  const hem = 2.12 + 0.17 * abs(sin(a * 6)) + 0.6 * smooth(0.62, 0.1, abs(a)) // спереди вырез, видно ноги
+  const hem = hemOf(a)
   const e = y - hem
   const trim = 0.05 * smooth(0.13, 0.09, e) + 0.05 * smooth(0.06, 0.035, abs(e - 0.3)) + 0.05 * smooth(0.09, 0.05, hypot(((((a * 6) / PI) % 1 + 1) % 1 - 0.5) * 0.7, e - 0.5))
   const mark = side && calm > 0 ? 0.075 * flower(u / size, v / size) : 0
-  const stitch = -0.032 * quilt(a * 1.45, y, 0.42) * smooth(0.6, 0.72, e) * (1 - calm)
   const spine = 4.72 + 0.16 * smooth(-0.5, -1.2, z) - 0.55 * smooth(-1.35, -2.0, z) - 0.3 * x * x - 0.5 * smooth(0.95, 1.8, z)
-  return max(-S.smin(-(q - fold - trim - mark - stitch) * 0.8, -(y - spine) * 0.85, 0.22), hem - y)
+  return max(-S.smin(-(q - fold - trim - mark) * 0.8, -(y - spine) * 0.85, 0.22), hem - y)
 }
 const hoof = (x, y, z, r = 0.24) => S.join(
   (X, Y, Z) => max((hypot(X - x, Z - z - (y + 0.3 - Y) * 0.25) - r - (y + 0.3 - Y) * 0.28 + 0.03 * smooth(0.04, 0.02, abs(Y - y - 0.2))) * 0.8, y - Y, Y - y - 0.3),
@@ -164,9 +164,28 @@ const figure = S.join(
   S.near(-0.9, 5.7, 0, 1.2, rightArm), S.near(0.9, 5.7, 0, 1.2, leftArm), axe, shield
 )
 
+/** Кайма попоны */
+const hemTrim = (x, y, z) => {
+  const t = S.clamp((4.7 - y) / 2.5)
+  return max(y - hemOf(atan2(x / mix(0.86, 1.18, t ** 0.8), (z + 0.12) / mix(1.6, 1.88, t ** 0.8))) - 0.31, caparison(x, y, z) - 0.02)
+}
+const shoulders = S.mirror(pauldron(0.8, 6.14, RZ, 0.6))
+const horns = S.both(helmet, (x, y, z) => max(HY + 0.1 - y, 0.4 - abs(x)))
+
 export default {
   name: 'n',
+  metal: S.join(gilding(), cape.gilt, S.near(0, 4.7, 0.98, 1, yoke), S.both(axe, (x, y) => 6.7 - y), shield, shoulders, horns, S.near(0, 2.4, 0, 2.6, hemTrim)),
   arm: {tool: axe, limb: rightArm, from: [0.8, 6.02, RZ], grow: [0.35, 0.75]},
   clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.016 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 8.7, 2.7], triangles: 240000
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 8.7, 2.7], triangles: 240000, far: 24000,
+  glow: {
+    gems: [
+      // глаза коня: место в голове переведено в общие оси
+      ...[-1, 1].map(s => { const y = 0.07 * 1.12, z = 0.47 * 1.12; return {at: [s * 0.32, 6.12 + y * cos(0.9) - z * sin(0.9), 1.16 + y * sin(0.9) + z * cos(0.9)], r: 0.1} }),
+      ...[-1, 1].map(s => ({at: [-AX + s, 7.35, AZ + 0.05], dir: [s, 0, 0], r: 0.17, arm: 1})),
+      ...[-1, 1].map(s => ({at: [s * 4, 3.25, -1], dir: [s, 0, 0], r: 0.17})),
+      {at: [0, 3.62, 4], dir: [0, 0, 1], r: 0.16}, {at: [0, 5.1, -4], dir: [0, 0, -1], r: 0.2}
+    ],
+    strips: [-1, 1].map(s => arc({y: 2.72, from: s * 0.75, to: s * 2.75, cz: -0.12, width: 0.42}))
+  }
 }

@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, pedestal} from './parts.mjs'
+import {FLOOR, arc, gilding, pedestal} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, floor, max, min, mix, smooth} = S
 
 const TOP = 6.55 // пол площадки
@@ -140,7 +140,7 @@ const ivy = (seed, a0, y1, sway) => (x, y, z) => {
   // листья в шахматном порядке по обе стороны стебля
   let leaf = 1
   for (const side of [-1, 1]) {
-    const c = y / 0.34 + (side > 0 ? 0.5 : 0) + seed, i = Math.round(c), v = (c - i) * 0.34, size = 0.15 + 0.06 * rnd(i, seed)
+    const c = y / 0.34 + (side > 0 ? 0.5 : 0) + seed, i = Math.round(c), v = (c - i) * 0.34, size = 0.2 + 0.06 * rnd(i, seed)
     if ((i - seed) * 0.34 > y1) continue
     const p = u * side - 0.17, h = hypot(p, v)
     const lobes = size * (0.75 + 0.25 * cos(atan2(v, p) * 3))
@@ -156,8 +156,23 @@ const figure = S.join(
   ivy(1, 1.15, 4.9, 0.16), ivy(4, -1.95, 5.3, 0.14), ivy(7, 2.45, 3.4, 0.1)
 )
 
+/** Пояса башни, верх зубцов, решётка ворот, щит и светильники */
+const bands = (x, y, z) => min(abs(y - 6.08) - 0.09, abs(y - 6.78) - 0.07, abs(y - 3.55) - 0.1, max(7.37 - y, abs(hypot(x, z) - 1.76) - 0.4))
+const grille = (x, y, z) => max(abs(x) - 0.5, 1.45 - z, z - 1.72, y - 3.25, 1.7 - y)
+const lamps = S.mirror(S.limb([0.98, 2.7, 1.62], [0.98, 3.2, 1.66], 0.08, 0.15))
+
 export default {
   name: 'r',
+  metal: S.join(gilding(), S.both(bands, (x, y, z) => 1.36 - hypot(x, z)), grille, shield, lamps),
   clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.03 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 7.9, 2.7], triangles: 160000
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 7.9, 2.7], triangles: 160000,
+  glow: {
+    gems: [...[-1, 1].map(s => ({at: [s * 0.98, 3.42, 1.67], r: 0.17})), {at: [0, 3.55, 4], dir: [0, 0, 1], r: 0.13}], // факелы и замковый камень
+    strips: [arc({y: 6.44, from: 0, to: 2 * PI, width: 0.46})],
+    // свет изнутри: окно сзади, ворота, бойницы
+    panes: [
+      {c: [0, 4.6, -1.31], u: [0.38, 0, 0], v: [0, 0.6, 0], lit: 0.75}, {c: [0, 2.5, 1.44], u: [-0.58, 0, 0], v: [0, 0.9, 0], lit: 0.4},
+      ...[-1, 1].map(s => ({c: [s * 1.2, 4.55, 0], u: [0, 0, s * 0.17], v: [0, 0.42, 0], lit: 0.9}))
+    ]
+  }
 }

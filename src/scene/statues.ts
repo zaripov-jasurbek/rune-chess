@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import type {Pose} from './acts'
 import {CLAY} from './figure'
+import {glowParts} from './glow'
 import {type Chunk, shatter} from './shatter'
 import {type Bend, bendShadow, runeMaterial, runeTexture, stone, type StoneOptions} from './stone'
 import {JOINT} from './swing'
@@ -214,18 +215,21 @@ export class Statue {
   #rune: THREE.MeshBasicMaterial
   #base: THREE.Color
   #body: THREE.Mesh
-  #bend: Bend | null = null
+  #bend: Bend
+  #moving = false
   /** Угол покоя: соперники смотрят друг на друга, коня чуть разворачиваем, чтобы был виден профиль. */
   readonly yaw: number
 
   constructor(
     readonly type: PieceSymbol, readonly color: Color, shape: Shape,
-    readonly stone: THREE.Material, private look: StoneOptions, rune: THREE.MeshBasicMaterial
+    readonly stone: THREE.Material, private look: StoneOptions, rune: THREE.ColorRepresentation, signs: THREE.Texture
   ) {
     const mesh = (this.#body = new THREE.Mesh(shape.body, stone))
     mesh.castShadow = mesh.receiveShadow = true
-    this.#rune = rune.clone()
-    this.#base = rune.color.clone()
+    const [y, z] = JOINT[type] ?? [0, 0]
+    this.#bend = {pose: {value: new THREE.Vector3()}, joint: {value: new THREE.Vector2(y * CLAY, -z * CLAY)}}
+    this.#rune = runeMaterial(rune, signs, this.#bend) // камни и надписи гнутся вместе с телом
+    this.#base = new THREE.Color(rune)
     const runes = new THREE.Mesh(shape.runes, this.#rune)
     this.root.add(mesh, runes)
     this.root.scale.setScalar(SIZE)
@@ -239,9 +243,8 @@ export class Statue {
 
   /** Ставит позу. На время движения камень подменяется гнущимся. */
   pose(p: Pose) {
-    if (!this.#bend) {
-      const [y, z] = JOINT[this.type] ?? [0, 0]
-      this.#bend = {pose: {value: new THREE.Vector3()}, joint: {value: new THREE.Vector2(y * CLAY, -z * CLAY)}}
+    if (!this.#moving) {
+      this.#moving = true
       this.#body.material = stone({...this.look, bend: this.#bend})
       this.#body.customDepthMaterial = bendShadow(this.#bend)
     }
@@ -259,12 +262,13 @@ export class Statue {
   }
   /** Движение закончено: обычный камень, ровная стойка */
   relax() {
-    if (this.#bend) {
+    if (this.#moving) {
       ;(this.#body.material as THREE.Material).dispose()
       this.#body.customDepthMaterial?.dispose()
       this.#body.customDepthMaterial = undefined
       this.#body.material = this.stone
-      this.#bend = null
+      this.#bend.pose.value.set(0, 0, 0)
+      this.#moving = false
     }
     this.root.position.y = 0
     this.root.rotation.set(0, this.yaw, 0)
@@ -285,21 +289,25 @@ export class Statue {
 
 /** Геометрия и материалы общие, их создаём один раз. */
 export class StatueFactory {
-  constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map()) {}
-  #clayLook = {
-    w: {color: 0xc4b592, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.8},
-    b: {color: 0x6b7690, scale: 2.6, bump: 0.02, crack: 0, ao: true, roughness: 0.5}
+  readonly #clayLook: Record<Color, StoneOptions>
+  readonly #clay: Record<Color, THREE.MeshStandardMaterial>
+  /** env: что отражается в металле */
+  constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map(), env: THREE.Texture | null = null) {
+    const clay = {scale: 2.6, bump: 0.02, crack: 0, ao: true, env}
+    this.#clayLook = {
+      w: {...clay, color: 0xb8a987, roughness: 0.7, metal: 0xffc45c},
+      b: {...clay, color: 0x5a6da3, roughness: 0.45, metal: 0xe4ecff}
+    }
+    this.#clay = {w: stone(this.#clayLook.w), b: stone(this.#clayLook.b)}
   }
   #bodyLook = {
     w: {color: LOOK.w.stone, scale: 2.6, bump: 0.03, crack: 0.16},
     b: {color: LOOK.b.stone, scale: 2.6, bump: 0.03, crack: 0.12, roughness: 0.42}
   }
-  #clay = {w: stone(this.#clayLook.w), b: stone(this.#clayLook.b)}
   #chunks = new Map<PieceSymbol, Chunk[]>()
   #shapes = new Map<PieceSymbol, Shape>()
   #texture = runeTexture(7, COUNT)
   #body = {w: stone(this.#bodyLook.w), b: stone(this.#bodyLook.b)}
-  #rune = {w: runeMaterial(LOOK.w.rune, this.#texture), b: runeMaterial(LOOK.b.rune, this.#texture)}
 
   shape(type: PieceSymbol) {
     let s = this.#shapes.get(type)
@@ -307,7 +315,7 @@ export class StatueFactory {
     const body = this.sculpted.get(type)
     if (body) {
       body.computeBoundingBox()
-      s = {body, runes: band(clayBand(type)), height: body.boundingBox!.max.y, sculpted: true}
+      s = {body, runes: glowParts(type, band(clayBand(type)), SOLID_U), height: body.boundingBox!.max.y, sculpted: true}
     } else s = BUILD[type]()
     this.#shapes.set(type, s)
     return s
@@ -315,7 +323,7 @@ export class StatueFactory {
   make(type: PieceSymbol, color: Color) {
     const shape = this.shape(type)
     const [body, look] = shape.sculpted ? [this.#clay, this.#clayLook] : [this.#body, this.#bodyLook]
-    return new Statue(type, color, shape, body[color], look[color], this.#rune[color])
+    return new Statue(type, color, shape, body[color], look[color], LOOK[color].rune, this.#texture)
   }
   /** Куски расколотой фигуры, считаем один раз на вид */
   chunks(type: PieceSymbol) {
@@ -333,7 +341,6 @@ export class StatueFactory {
     for (const c of ['w', 'b'] as const) {
       this.#body[c].dispose()
       this.#clay[c].dispose()
-      this.#rune[c].dispose()
     }
   }
 }

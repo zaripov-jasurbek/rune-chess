@@ -8,6 +8,7 @@ import type {BoardOptions, BoardView} from '../board'
 import {askPromotion} from '../promo'
 import {type Act, attack, type Cue, heading, turnTo, walk} from './acts'
 import {loadFigures} from './figure'
+import {reflections} from './shine'
 import {Dust, Grit, Sparks} from './particles'
 import {resolveTap, squareToXZ, xzToSquare} from './pick'
 import {Debris} from './shatter'
@@ -30,6 +31,7 @@ export class Board3D implements BoardView {
   #renderer: THREE.WebGLRenderer
   #composer: EffectComposer
   #bloom: UnrealBloomPass
+  #shine: THREE.WebGLRenderTarget
   #scene = new THREE.Scene()
   #camera = new THREE.PerspectiveCamera(FOV, 1, 1, 80)
   #temple: Temple
@@ -80,9 +82,10 @@ export class Board3D implements BoardView {
   }
 
   private constructor(private o: BoardOptions, figures: Awaited<ReturnType<typeof loadFigures>>) {
-    this.#factory = new StatueFactory(figures)
     this.el.className = 'board3d'
     const r = (this.#renderer = new THREE.WebGLRenderer({antialias: false, powerPreference: 'high-performance'}))
+    this.#shine = reflections(r)
+    this.#factory = new StatueFactory(figures, this.#shine.texture)
     r.setPixelRatio(this.#ratio)
     r.shadowMap.enabled = true
     r.shadowMap.type = THREE.PCFShadowMap
@@ -585,8 +588,8 @@ export class Board3D implements BoardView {
     const hit = new THREE.Vector3()
     for (const [sq, s] of this.#statues) {
       const {x, z} = s.root.position
-      const h = this.#factory.shape(s.type).height * SIZE
-      // Широкий низ и узкий верх: корона короля не должна перехватывать пешку за ним.
+      // Широкий низ и узкий верх. Крест, лучи короны и верх митры не считаем: они закрывают пешку впереди.
+      const h = Math.min(this.#factory.shape(s.type).height * SIZE, 1.35)
       for (const [r, y0, y1] of [[0.36, 0, 0.28], [0.17, 0.28, h]] as const) {
         const b = new THREE.Box3(new THREE.Vector3(x - r, y0, z - r), new THREE.Vector3(x + r, y1, z + r))
         if (!ray.ray.intersectBox(b, hit)) continue
@@ -747,6 +750,7 @@ export class Board3D implements BoardView {
     }
     this.#wave.material.dispose()
     this.#bloom.dispose()
+    this.#shine.dispose()
     this.#composer.dispose()
     this.#renderer.dispose()
     this.#renderer.forceContextLoss()

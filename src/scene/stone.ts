@@ -27,6 +27,9 @@ export type StoneOptions = {
   world?: boolean
   /** Затенение щелей и кривизна, посчитанные при лепке (атрибут aAo) */
   ao?: boolean
+  /** Цвет металла там, где он размечен при лепке (aAo.z), и что в нём отражается */
+  metal?: THREE.ColorRepresentation
+  env?: THREE.Texture | null
   /** Гнущийся камень: для фигуры, которая сейчас ходит или бьёт */
   bend?: Bend
 }
@@ -79,13 +82,14 @@ export const bendShadow = (b: Bend) => {
 }
 
 /** Старый камень: пятна, рельеф и трещины считаются в шейдере, без загрузки текстур. */
-export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, bend}: StoneOptions) => {
-  const m = new THREE.MeshStandardMaterial({color, roughness, metalness: 0.04})
+export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, metal = 0xffffff, env = null, bend}: StoneOptions) => {
+  const m = new THREE.MeshStandardMaterial({color, roughness, metalness: 0.04, envMap: env, envMapIntensity: 0.9})
   m.onBeforeCompile = s => {
     s.uniforms.uCrack = {value: crack}
+    if (ao) s.uniforms.uMetal = {value: new THREE.Color(metal)}
     s.uniforms.uStone = {value: new THREE.Vector2(scale, bump)}
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vStone;${ao ? 'attribute vec2 aAo; varying vec2 vAo;' : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vStone;${ao ? 'attribute vec3 aAo; varying vec3 vAo;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         ${world ? `
         vec4 sp = vec4(position, 1.);
@@ -94,7 +98,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         #endif
         vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}${ao ? 'vAo = aAo;' : ''}`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${ao ? 'varying vec2 vAo;' : ''}\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal;' : ''}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float sh = stoneHeight(vStone * uStone.x);
         ${ao ? `// Зерно видно только вблизи, издали они рябили бы
@@ -103,7 +107,13 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         float grain = near > 0. ? (n3(gp) * .6 + n3(gp * 2.3) * .4 - .5) * near : 0.;
         sh += grain * .07;` : ''}
         diffuseColor.rgb *= clamp(.45 + sh * 1.05, .22, 1.35);
-        ${ao ? 'diffuseColor.rgb *= mix(.1, 1.12, vAo.x * vAo.x * (3. - 2. * vAo.x));\n        float worn = vAo.y * 2. - 1.;\n        diffuseColor.rgb *= 1. + .5 * max(worn, 0.) - .45 * max(-worn, 0.);' : ''}`)
+        ${ao ? `float open = vAo.x * vAo.x * (3. - 2. * vAo.x), worn = vAo.y * 2. - 1.;
+        float metal = smoothstep(.35, .65, vAo.z);
+        // Металл в щелях темнеет, на рёбрах протёрт до блеска
+        diffuseColor.rgb = mix(diffuseColor.rgb * mix(.16, 1.12, open), uMetal * mix(.25, 1., open), metal);
+        diffuseColor.rgb *= 1. + .5 * max(worn, 0.) - .45 * max(-worn, 0.);` : ''}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${ao ? '\nroughnessFactor = mix(roughnessFactor, .34, metal);' : ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>${ao ? '\nmetalnessFactor = mix(metalnessFactor, 1., metal);' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
@@ -181,8 +191,30 @@ export const runeTexture = (seed: number, count = 12, back = '#343434') => {
   return t
 }
 
-export const runeMaterial = (color: THREE.ColorRepresentation, map: THREE.Texture) =>
-  new THREE.MeshBasicMaterial({color, map})
+/**
+ * Руны и камни статуи одним материалом. aLit: 0 обычная яркость, от -1 до 1 темнее или светлее,
+ * -2 надпись без подложки: знаки прибавляются к камню под ними.
+ */
+export const runeMaterial = (color: THREE.ColorRepresentation, map: THREE.Texture, bend: Bend) => {
+  const m = new THREE.MeshBasicMaterial({
+    color, map, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+  })
+  m.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aLit; varying float vLit;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;')
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vLit;')
+      .replace('#include <map_fragment>', `
+        vec3 sign = texture2D(map, vMapUv).rgb;
+        bool bare = vLit < -1.5;
+        diffuseColor.rgb *= bare ? max(sign - .21, 0.) * 1.27 : sign * (1. + vLit);
+        diffuseColor.a = bare ? 0. : 1.;`)
+  }
+  addBend(m, bend)
+  m.customProgramCacheKey = () => 'rune'
+  return m
+}
 
 /** Та же лента, но без тёмной подложки: знаки висят в воздухе. */
 export const ghostRuneMaterial = (color: THREE.ColorRepresentation, map: THREE.Texture) =>

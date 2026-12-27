@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, braid, cloak, crown as crownOf, curl, face, fist, mantle, pauldron, pedestal, quatrefoil, saw, whiskers} from './parts.mjs'
+import {FLOOR, arc, gilding, braid, cloak, crown as crownOf, curl, face, fist, mantle, pauldron, pedestal, saw, whiskers} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 
 const HZ = 1.28 // насколько меч вынесен вперёд
@@ -69,17 +69,6 @@ const arms = S.mirror(S.join(
 
 const hands = S.join(fist([0.1, 5.56, HZ], 0.27, 0.35), S.mirror(fist([0.1, 5.08, HZ], 0.27, 0.35)))
 
-/** Руны на клинке */
-const RUNES = ['|', '|/', '|<', 'X', '|>', '|\\', '|/']
-const rune = (u, v) => {
-  const i = Math.floor((v - 2.35) / 0.31)
-  if (i < 0 || i >= RUNES.length) return 0
-  const y = v - 2.35 - i * 0.31 - 0.155
-  if (abs(y) > 0.115) return 0
-  let d = 1
-  for (const c of RUNES[i]) d = min(d, c === '|' ? abs(u + 0.045) : c === '/' ? abs(u - y * 0.5) : c === '\\' ? abs(u + y * 0.5) : c === 'X' ? abs(abs(u) - abs(y) * 0.6) : c === '<' ? abs(u + 0.045 - abs(y) * 0.9) : abs(u - 0.06 + abs(y) * 0.9))
-  return 0.05 * smooth(0.026, 0.01, d)
-}
 const sword = S.join(
   S.push(S.limb([0, 4.8, HZ], [0, 5.9, HZ], 0.1), (x, y, z) => 0.015 * sin(y * 45 + atan2(x, z - HZ))),
   S.push(S.egg(0, 6.06, HZ, 0.21, 0.21, 0.14), (x, y) => 0.035 * smooth(0.04, 0.02, abs(hypot(x, y - 6.06) - 0.14))),
@@ -90,8 +79,8 @@ const sword = S.join(
   (x, y, z) => {
     const w = mix(0.2, 0.3, S.clamp((y - 1.5) / 3)) * S.clamp((y - FLOOR) / 0.55, 0.1, 1)
     const X = abs(x)
-    // клинок: широкий дол с рунами и сведённые к кромке грани
-    const thick = 0.12 * S.clamp((w - X) / (w * 0.55), 0, 1) - (y > 2.2 ? 0.045 * smooth(0.13, 0.1, X) : 0) - (z > HZ ? rune(x, y) : 0)
+    // клинок: широкий дол под светящуюся надпись и сведённые к кромке грани
+    const thick = 0.12 * S.clamp((w - X) / (w * 0.55), 0, 1) - (y > 2.2 ? 0.045 * smooth(0.13, 0.1, X) : 0)
     return max((abs(z - HZ) - thick) * 0.7, X - w, FLOOR - 0.05 - y, y - 4.6)
   }
 )
@@ -110,10 +99,20 @@ const crown = crownOf({CY: 8.78, R: 0.66})
 
 /** Бархатная шапка внутри короны: дольки и пуговица, хорошо видна сверху */
 const cap = S.join(S.push(S.egg(0, 8.86, -0.02, 0.62, 0.5, 0.62), (x, y, z) => 0.075 * (abs(cos(atan2(x, z + 0.02) * 4)) ** 0.6 - 0.6) * smooth(0.03, 0.25, hypot(x, z + 0.02))), S.ball(0, 9.38, -0.02, 0.1))
+/** Дуги над короной и крупный крест: по ним короля узнают с любого расстояния */
+const arch = (u, y, w) => max((hypot(hypot(u / 0.76, (y - 9.0) / 0.8) * 0.78 - 0.78, w) - 0.1) * 0.8, 8.95 - y)
+const cross = S.near(0, 10.4, 0, 1.7, S.join(
+  (x, y, z) => min(arch(x, y, z + 0.02), arch(z + 0.02, y, x)),
+  S.egg(0, 9.86, -0.02, 0.24, 0.17, 0.24),
+  S.push(S.join(
+    S.limb([0, 9.9, -0.02], [0, 10.75, -0.02], 0.2, 0.17), S.limb([0, 10.8, -0.02], [0, 11.5, -0.02], 0.17, 0.29),
+    S.mirror(S.limb([0, 10.8, -0.02], [0.72, 10.8, -0.02], 0.17, 0.29)), S.ball(0, 10.8, -0.02, 0.28)
+  ), (x, y) => 0.03 * smooth(0.05, 0.02, abs(hypot(x, y - 10.8) - 0.18)))
+))
 const cape = cloak({
   top: 7.4, bottom: FLOOR + 0.02, folds: 6, thick: 0.09,
   rx: t => mix(1.12, 1.45, smooth(0, 0.07, t)) + 0.55 * smooth(0.05, 0.9, t), rz: t => mix(0.5, 0.8, smooth(0, 0.07, t)) + 0.8 * smooth(0.05, 1, t),
-  open: t => mix(1.75, 1.12, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 4.75, r: 0.85}, field: quatrefoil
+  open: t => mix(1.75, 1.12, smooth(0.05, 0.8, t)), cz: -0.05, sign: {y: 4.75, r: 0.85}
 })
 const ermine = S.near(0, 7.1, 0, 1.9, mantle({top: 7.5, drop: 1.15, rx: [0.8, 1.45], rz: [0.64, 1.12], open: t => 0.42 + 0.5 * t, cz: -0.05}))
 /** Меховой валик вокруг шеи */
@@ -127,13 +126,29 @@ const chain = (x, y, z) => S.limb([-0.5, 6.98, 1.0], [0.5, 6.98, 1.0], 0.04)(x, 
 const figure = S.join(
   S.near(0, 3.2, 0.1, 2.4, legs), S.near(0, 4.2, 0, 1.75, tassets), S.near(0, 6.2, 0, 2, torso),
   S.near(0, 6.2, 0.4, 2.5, arms), hands, sword, cape, ermine, collar, clasp, chain,
-  S.near(0, 8.2, 0, 1.6, S.join(S.cut(S.join(head, beard), mouthGap, 0.02), S.cut(hair, S.egg(0, 8.15, 0.66, 0.5, 0.86, 0.6), 0.08))), S.near(0, 8.9, 0, 0.8, S.both(cap, (x, y) => 8.8 - y)), crown
+  S.near(0, 8.2, 0, 1.6, S.join(S.cut(S.join(head, beard), mouthGap, 0.02), S.cut(hair, S.egg(0, 8.15, 0.66, 0.5, 0.86, 0.6), 0.08))), S.near(0, 8.9, 0, 0.8, S.both(cap, (x, y) => 8.8 - y)), crown, cross
 )
+
+const shoulders = S.mirror(pauldron(1.32, 7.05, 0, 1.12))
+const belt = S.push(S.ring(0, 5.05, 0, 0.88, 0.17, 1.02, 0.78), () => 0.03)
 
 export default {
   name: 'k',
+  metal: S.join(gilding(), cape.gilt, crown, cross, clasp, chain, shoulders, belt, S.both(sword, (x, y) => 4.36 - y)),
   arm: {tool: S.join(hands, sword), limb: arms, from: A, grow: [0.75, 1.5]},
   // Лёгкая неровность старого камня поверх всего
   clay: S.join(pedestal(), S.rough(figure, (x, y, z) => 0.022 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 10.4, 2.7], triangles: 240000
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 12, 2.7], triangles: 240000, far: 24000,
+  glow: {
+    gems: [
+      ...[-1, 1].map(s => ({at: [0, 10.8, s * 0.2 - 0.02], r: 0.27})), // сердце креста
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map(i => { const a = (i + 0.5) * PI / 4; return {at: [sin(a) * 2, 8.76, cos(a) * 2 - 0.02], dir: [sin(a), 0, cos(a)], r: 0.13} }),
+      ...[-1, 1].map(s => ({at: [s * 0.52, 7, 2], dir: [0, 0, 1], r: 0.15})),
+      {at: [0, 6.06, 3], dir: [0, 0, 1], r: 0.15, arm: 1}, {at: [0, 4.42, -4], dir: [0, 0, -1], r: 0.13}
+    ],
+    strips: [
+      {line: t => [0, mix(1.95, 4.35, t), 3], dir: () => [0, 0, 1], across: () => [1, 0, 0], width: 0.36, arm: 1},
+      arc({y: 2.24, from: -1.25, to: 1.25, back: true, width: 0.5})
+    ]
+  }
 }

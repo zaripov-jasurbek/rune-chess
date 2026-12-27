@@ -1,5 +1,5 @@
 import * as S from './sdf.mjs'
-import {FLOOR, cloak, curl, fist, pauldron, pedestal, saw} from './parts.mjs'
+import {FLOOR, arc, gilding, cloak, fist, pauldron, pedestal, saw} from './parts.mjs'
 const {abs, sin, cos, PI, hypot, atan2, max, min, mix, smooth} = S
 const other = f => (x, y, z) => f(-x, y, z)
 
@@ -31,7 +31,7 @@ const torso = S.join(
   S.push(S.blend(0.25, S.egg(0, 4.2, -0.05, 0.86, 0.78, 0.62), S.egg(0, 3.55, -0.12, 0.66, 0.55, 0.52), S.mirror(S.egg(0.32, 4.35, 0.22, 0.42, 0.4, 0.36))), (x, y, z) => {
     if (z < 0) return 0
     const X = abs(x), v = y - 3.95 - 0.35 * X
-    return 0.06 * smooth(0.09, 0.03, X) + 0.055 * smooth(0.1, 0.06, abs(v)) + (v < -0.12 ? -0.08 * saw(y * 3.6) : 0) + curl(X - 0.36, y - 4.42, 0.19, 0.045, 0.11)
+    return 0.06 * smooth(0.09, 0.03, X) + 0.055 * smooth(0.1, 0.06, abs(v)) + (v < -0.12 ? -0.08 * saw(y * 3.6) : 0)
   }),
   S.ring(0, 3.4, -0.13, 0.7, 0.14, 1, 0.85), S.push(S.ring(0, 4.88, -0.02, 0.5, 0.17, 1.05, 0.9), (x, y, z) => 0.05 * abs(cos(atan2(x, z) * 6)))
 )
@@ -77,6 +77,12 @@ const shield = S.near(0.62, 3.05, 1.6, 1.8, S.at((x, y, z) => {
   return max((abs(z + x * x * 0.32) + scars - 0.1 - (z > -x * x * 0.32 ? art : 0)) * 0.75, e * 0.75)
 }, 0.62, 3.0, 1.62, -0.12, 0.22))
 
+/** Ободок и звезда щита */
+const shieldTrim = S.near(0.62, 3.05, 1.6, 1.8, S.at((x, y, z) => {
+  const half = 0.82 * Math.sqrt(S.clamp(1 - max(0, -y - 0.05) / 1.35)), X = abs(x), e = max(X - half, y - 0.72 - 0.1 * (1 - X * X), -1.4 - y)
+  return z < -x * x * 0.32 ? 1 : min(star(x, y - 0.02)[0], -0.13 - e)
+}, 0.62, 3.0, 1.62, -0.12, 0.22))
+
 const E1 = [0.98, 4.5, -0.05], E2 = [1.3, 3.75, 0.1]
 const leftArm = S.join(plateLimb(E1, E2, 0.32, 0.27, 3), S.egg(1.32, 3.72, 0.1, 0.31, 0.32, 0.32), plateLimb([1.3, 3.7, 0.2], [0.95, 3.4, 1.25], 0.29, 0.22, 3), S.ball(0.9, 3.38, 1.35, 0.25), pauldron(1.0, 4.62, -0.05, 0.86))
 const SX = 1.02, SZ = 1.02
@@ -99,7 +105,18 @@ const figure = S.join(S.near(0, 2.3, 0.1, 2, legs), S.near(0, 3, -0.15, 1.3, ski
 
 export default {
   name: 'p',
+  metal: S.join(gilding(RADIUS), cape.gilt, S.both(shield, shieldTrim), S.both(sword, (x, y) => 3.1 - y)),
   arm: {tool: sword, limb: rightArm, from: E1, grow: [0.5, 1.0]},
   clay: S.join(pedestal(RADIUS), S.rough(figure, (x, y, z) => 0.02 * S.noise(x * 3, y * 3, z * 3) + 0.01 * S.noise(x * 10, y * 10, z * 10))),
-  lo: [-2.7, -0.1, -2.7], hi: [2.7, 6.7, 2.7], triangles: 90000, far: 8000
+  lo: [-2.7, -0.1, -2.7], hi: [2.7, 6.7, 2.7], triangles: 90000, far: 8000,
+  glow: {
+    gems: [
+      {at: [0.67, 3.03, 4], dir: [0, 0, 1], r: 0.19}, {at: [0, 3.15, -4], dir: [0, 0, -1], r: 0.22},
+      ...[-1, 1].map(s => ({at: [s * 0.2, HY + 0.06, 3], dir: [0, 0, 1], r: 0.085})) // глаза в прорези шлема
+    ],
+    strips: [
+      {line: t => [-SX, mix(1.75, 2.95, t), 3], dir: () => [0, 0, 1], across: () => [cos(0.5), 0, -sin(0.5)], width: 0.26, arm: 1},
+      arc({y: 2.15, from: -1.1, to: 1.1, back: true, cz: -0.1, width: 0.42})
+    ]
+  }
 }

@@ -57,7 +57,7 @@ export const shatter = (g: THREE.BufferGeometry, count: number): Chunk[] => {
   for (let t = 0; t < n; t += 3) {
     const ids = [0, 1, 2].map(k => (idx ? idx.getX(t + k) : t + k))
     const poly = ids.map(i => ({
-      v: [pos.getX(i), pos.getY(i), pos.getZ(i), nor.getX(i), nor.getY(i), nor.getZ(i), ao ? ao.getX(i) : 1, ao ? ao.getY(i) : 0.5], cut: false
+      v: [pos.getX(i), pos.getY(i), pos.getZ(i), nor.getX(i), nor.getY(i), nor.getZ(i), ao ? ao.getX(i) : 1, ao ? ao.getY(i) : 0.5, ao ? ao.getZ(i) : 0], cut: false
     }))
     const owners = [...new Set(ids.map(i => owner[i]!))]
     for (const a of owners) {
@@ -94,7 +94,7 @@ export const shatter = (g: THREE.BufferGeometry, count: number): Chunk[] => {
         a.set(from[0]!, from[1]!, from[2]!).sub(deep)
         b.set(to[0]!, to[1]!, to[2]!).sub(deep)
         const {x, y, z} = b.cross(a).normalize()
-        const rest = [x, y, z, 0.62, 0.5] // на сколе камень ровный
+        const rest = [x, y, z, 0.62, 0.5, 0] // на сколе камень ровный
         data.push([...to.slice(0, 3), ...rest], [...from.slice(0, 3), ...rest], [deep.x, deep.y, deep.z, ...rest])
       })
     }
@@ -103,7 +103,7 @@ export const shatter = (g: THREE.BufferGeometry, count: number): Chunk[] => {
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', attr(0, 3, center.toArray()))
     geometry.setAttribute('normal', attr(3, 3))
-    geometry.setAttribute('aAo', attr(6, 2))
+    geometry.setAttribute('aAo', attr(6, 3))
     return {geometry, center, size}
   })
 }

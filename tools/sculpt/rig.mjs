@@ -17,7 +17,7 @@ for (const who of ['king', 'queen', 'bishop', 'knight', 'pawn']) {
     const v = new DataView(raw.buffer)
     let moving = 0
     for (let i = 0; i < n; i++) {
-      const p = [0, 1, 2].map(c => f[c] + (v.getUint16(i * 12 + c * 2, true) / 16383) * (f[c + 3] - f[c]))
+      const p = [0, 1, 2].map(c => f[c] + ((v.getUint16(i * 12 + c * 2, true) & 16383) / 16383) * (f[c + 3] - f[c]))
       const w = armWeight(arm, ...p)
       v.setUint8(i * 12 + 11, w)
       if (w) moving++

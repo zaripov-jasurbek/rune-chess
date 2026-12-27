@@ -5,7 +5,8 @@
 // Свой ракурс: &cam=угол,высота,расстояние,куда_смотрим;... (угол 0 спереди, 180 сзади, свет идёт за камерой)
 import * as THREE from 'three'
 import {loadFigure} from '/src/scene/figure.ts'
-import {stone} from '/src/scene/stone.ts'
+import {reflections} from '/src/scene/shine.ts'
+import {StatueFactory} from '/src/scene/statues.ts'
 const q = new URLSearchParams(location.search)
 const r = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true})
 r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth, innerHeight)
@@ -14,8 +15,11 @@ document.body.append(r.domElement)
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15161a)
 const geo = await loadFigure(q.get('f') ?? 'k', q.has('far'))
 const dark = q.has('dark')
-const m = new THREE.Mesh(geo, stone({color: dark ? 0x4a4f5a : 0xc9bda2, scale: 2.6, bump: .02, crack: 0, ao: true, roughness: dark ? .55 : .8}))
-m.rotation.y = Math.PI; m.castShadow = m.receiveShadow = true; scene.add(m)
+// Та же статуя, что в игре: камень, светящиеся камни и надписи. Без них: &plain
+const statue = new StatueFactory(new Map([[q.get('f') ?? 'k', geo]]), reflections(r).texture).make(q.get('f') ?? 'k', dark ? 'b' : 'w')
+statue.root.scale.setScalar(1); statue.root.rotation.y = Math.PI; statue.update(0)
+if (q.has('plain')) statue.root.children[1].visible = false
+scene.add(statue.root)
 const floor = new THREE.Mesh(new THREE.CircleGeometry(3, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({color: 0x2a2a2e, roughness: .9}))
 floor.receiveShadow = true; scene.add(floor)
 scene.add(new THREE.HemisphereLight(0x8fa0c8, 0x1a1512, .8))

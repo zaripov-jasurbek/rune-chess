@@ -4,30 +4,22 @@ const {abs, sin, cos, PI, hypot, atan2, floor, max, min, mix, smooth} = S
 
 export const FLOOR = 1.4 // верх постамента, здесь стоят ноги
 
-const groove = (d, w) => -w * S.smooth(w * 1.6, 0, abs(d))
-/** Круглый каменный постамент: кладка, а между поясами место под руны (y 0.52..0.98) */
+/** Точёный каменный постамент: плинтус, пояс под руны (y 0.52..0.98) между двумя кольцами, гладкий верх с канавкой */
 export const pedestal = (R = 2.5) => {
-  const low = S.cyl(0, 0, 0, 0.46, R, 0.09)
-  const mid = S.cyl(0, 0, 0.3, 1.2, R * 0.9, 0.03)
-  const top = S.cyl(0, 0, 1.02, FLOOR, R * 0.95, 0.08)
-  const bricks = (n, y0, y1, shift) => (x, y, z) => {
-    if (y < y0 || y > y1) return 0
-    const a = (atan2(x, z) / (2 * PI)) * n + shift
-    return groove(((a - floor(a) - 0.5) * 2 * PI * R) / n, 0.035)
-  }
-  const b1 = bricks(14, -1, 0.5, 0), b2 = bricks(12, 1.0, 1.5, 0.3)
-  // Верх вымощен: круг плит у края, внутри второй круг со сдвигом
-  const paving = (x, y, z) => {
-    if (y < FLOOR - 0.12) return 0
-    const r = hypot(x, z), a = atan2(x, z) / (2 * PI), n = r > R * 0.66 ? 12 : 7, c = a * n + (r > R * 0.66 ? 0.3 : 0.1)
-    const seam = min(abs(r - R * 0.66), r > R * 0.3 ? abs(c - Math.round(c)) * 2 * PI * r / n : 9, abs(r - R * 0.3))
-    return -0.045 * smooth(0.055, 0.015, seam)
-  }
-  const chips = (x, y, z) => {
-    const rim = max(smooth(R * 0.88, R * 0.93, hypot(x, z)) * (smooth(0.16, 0.08, abs(y - FLOOR)) + smooth(0.14, 0.06, abs(y - 0.46))), 0)
-    return rim > 0 ? -0.16 * rim * smooth(0.14, 0.3, S.noise(x * 2.7 + 9, y * 2, z * 2.7)) : 0
-  }
-  return S.push(S.join(low, mid, top), (x, y, z) => (hypot(x, z) > R * 0.7 ? b1(x, y, z) + b2(x, y, z) + chips(x, y, z) : 0) + paving(x, y, z) + S.noise(x * 2.2, y * 2.2, z * 2.2) * 0.05 + S.noise(x * 8, y * 8, z * 8) * 0.012)
+  const body = S.join(
+    S.cyl(0, 0, 0, 0.24, R, 0.06), S.cyl(0, 0, 0.18, 0.46, R * 0.97, 0.13), S.cyl(0, 0, 0.3, 1.2, R * 0.9, 0.03),
+    S.cyl(0, 0, 1.02, FLOOR, R * 0.95, 0.15), rings(R))
+  return S.push(body, (x, y, z) => {
+    const r = hypot(x, z)
+    const top = y > FLOOR - 0.12 ? 0.02 * smooth(0.075, 0.055, abs(r - R * 0.81)) - 0.045 * smooth(0.04, 0.015, abs(abs(r - R * 0.81) - 0.1)) : 0
+    return top + 0.02 * S.noise(x * 2.2, y * 2.2, z * 2.2)
+  })
+}
+const rings = R => S.join(S.ring(0, 0.47, 0, R * 0.925, 0.065), S.ring(0, 1.03, 0, R * 0.925, 0.065))
+/** Где постамент металлический: кольца у пояса и вставка сверху. Меньше нуля: металл */
+export const gilding = (R = 2.5) => {
+  const f = rings(R)
+  return (x, y, z) => min(f(x, y, z), max(abs(hypot(x, z) - R * 0.81) - 0.08, abs(y - FLOOR) - 0.06))
 }
 
 /** Резьба: завиток радиуса R с шагом p, возвращает высоту рельефа */
@@ -57,7 +49,8 @@ export const crest = (u, v) => {
 export const saw = t => { const f = t - floor(t); return f < 0.82 ? 0.5 - f / 0.82 : (f - 0.82) / 0.18 - 0.5 }
 
 /** Плащ за спиной: r(t) задаёт полуоси, open(t) половину выреза спереди в радианах */
-export const cloak = ({top, bottom, rx, rz, open, folds = 6, thick = 0.09, cz = 0, sign, field}) => (x, y, z) => {
+export const cloak = ({top, bottom, rx, rz, open, folds = 6, thick = 0.09, cz = 0, sign}) => {
+ const cloth = (x, y, z) => {
   const t = S.clamp((top - y) / (top - bottom))
   const X = rx(t), Z = rz(t), m = min(X, Z)
   const a = atan2(x, z - cz)
@@ -72,20 +65,23 @@ export const cloak = ({top, bottom, rx, rz, open, folds = 6, thick = 0.09, cz = 
   const amp = (0.06 + 0.26 * S.smooth(0.05, 0.9, t)) * (1 - 0.8 * calm)
   const fold = amp * (main - 0.55) - 0.09 * small * small * S.smooth(0.35, 1, t) * (1 - calm)
   const edge = max(side, bottom - y)
-  const band = S.smooth(-0.5, -0.46, edge)
-  const along = side > bottom - y ? y : s * X
-  const trim = band * (0.03 + braid(along, edge + 0.27, 0.085, 0.045)) + 0.03 * S.smooth(0.04, 0.02, abs(edge + 0.46)) + 0.035 * S.smooth(-0.09, -0.06, edge)
+  // Кайма: гладкая полоса между двумя валиками
+  const trim = 0.035 * S.smooth(-0.34, -0.31, edge) + 0.035 * S.smooth(0.05, 0.025, abs(edge + 0.29))
   const mark = sign && abs(s) < 1.4 ? 0.06 * (sign.art ?? crest)(u / sign.r, v / sign.r) : 0
-  const crease = 0.05 * S.noise(s * 13 + y * 0.8, y * 1.1, 3) * smooth(0.05, 0.3, t) * (1 - calm)
-  let pattern = 0
-  if (field && calm < 1 && edge < -0.6) {
-    // Мелкий тканый узор в шахматном порядке, ближе к кромке тает
-    const row = Math.round(v / 0.52), c = s / 0.26 + (row % 2) * 0.5, i = Math.round(c)
-    pattern = 0.04 * field((c - i) * 0.26 * X * 0.85, v - row * 0.52) * smooth(-0.6, -0.72, edge) * (1 - calm) * smooth(0.08, 0.2, t)
-  }
-  const d = abs((hypot(x / X, (z - cz) / Z) - 1) * m - fold - crease) - thick - trim - mark - pattern
+  const crease = 0.03 * S.noise(s * 13 + y * 0.8, y * 1.1, 3) * smooth(0.05, 0.3, t) * (1 - calm)
+  const d = abs((hypot(x / X, (z - cz) / Z) - 1) * m - fold - crease) - thick - trim - mark
   // Скругляем рёбра кромки: острый край на сетке получается рваным
   return -S.smin(-max(d * 0.72, y - top), -max(side, bottom - y), 0.09)
+ }
+ /** Металлическое шитьё: кайма и знак на спине. Меньше нуля: металл */
+ cloth.gilt = (x, y, z) => {
+  const t = S.clamp((top - y) / (top - bottom)), X = rx(t), m = min(X, rz(t))
+  const s = atan2(x, cz - z), edge = max((open(t) - abs(atan2(x, z - cz))) * m * 0.8, bottom - y)
+  const mark = sign && abs(s) < 1.4 ? (sign.art ?? crest)((s * X * 0.85) / sign.r, (y - sign.y) / sign.r) : 0
+  const v = min(-0.3 - edge, (0.5 - min(1, mark)) * 0.2)
+  return v > 0.06 ? v : max(v, cloth(x, y, z) - 0.02)
+ }
+ return cloth
 }
 
 /** Горностаевая пелерина на плечах: спереди короче и расходится клином open(t) */
@@ -276,12 +272,12 @@ export const whiskers = (cy, cz, long = 0) => {
   return S.at(S.join(beard, moustache), 0, cy - 8.3, cz - 0.12)
 }
 
-/** Мелкие узоры ткани: 0..1, u и v от середины знака */
-export const quatrefoil = (u, v) => max(smooth(0.02, -0.01, min(hypot(abs(u) - 0.055, v), hypot(u, abs(v) - 0.055)) - 0.042), 0)
-export const sprig = (u, v) => { const r = hypot(u, v), a = atan2(u, v); return max(smooth(0.015, -0.015, r - 0.05 - 0.05 * abs(cos(a * 2.5))), smooth(0.03, 0.015, hypot(u, v + 0.15))) }
-export const spark = (u, v) => smooth(0.015, -0.015, max(abs(u) - 0.05 * smooth(0.13, -0.06, v) * smooth(-0.11, -0.05, v), abs(v) - 0.12))
-/** Стёжка ромбами: s шаг, возвращает глубину шва 0..1 и бусину в перекрестье */
-export const quilt = (u, v, s) => {
-  const p = (u + v) / s, q = (u - v) / s, a = abs(p - Math.round(p)), c = abs(q - Math.round(q))
-  return smooth(0.13, 0.03, min(a, c)) - 1.9 * smooth(0.24, 0.12, hypot(a, c))
+/** Надпись по кругу на высоте y. Угол 0 спереди, с back сзади */
+export const arc = ({y, from, to, back = false, cz = 0, width}) => {
+  const a = t => (back ? PI : 0) + from + (to - from) * t
+  return {line: t => [sin(a(t)) * 4, y, cz + cos(a(t)) * 4], dir: t => [sin(a(t)), 0, cos(a(t))], across: () => [0, 1, 0], width}
 }
+/** Кольцо рун на спине вокруг знака */
+export const circle = ({y, r, width}) => ({
+  line: t => [sin(t * 2 * PI) * r, y + cos(t * 2 * PI) * r, -4], dir: () => [0, 0, -1], across: t => [sin(t * 2 * PI), cos(t * 2 * PI), 0], width
+})
