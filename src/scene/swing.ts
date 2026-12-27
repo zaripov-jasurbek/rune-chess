@@ -50,7 +50,7 @@ export class Swing {
   }
 
   /** at: положение статуи в позе, from: когда начался взмах, hit: удар */
-  draw(type: PieceSymbol, pose: (t: number) => Pose, place: (p: Pose) => THREE.Matrix4, t: number, from: number, hit: number, color: THREE.Color) {
+  draw(type: PieceSymbol, pose: (t: number) => Pose, place: (p: Pose, type: PieceSymbol) => THREE.Matrix4, t: number, from: number, hit: number, color: THREE.Color) {
     const blade = BLADE[type]
     this.object.visible = !!blade && t > from && t < hit + SPAN
     if (!blade || !this.object.visible) return
@@ -58,7 +58,7 @@ export class Swing {
     for (let i = 0; i < STEPS; i++) {
       const s = Math.min(hit, Math.max(from, t - (i / (STEPS - 1)) * SPAN))
       const p = pose(s)
-      const m = place(p)
+      const m = place(p, type)
       const k = (1 - (t - s) / SPAN) ** 1.5 * 0.55
       blade.forEach(([x, y, z], e) => {
         v.set(-x * CLAY, y * CLAY, -z * CLAY)

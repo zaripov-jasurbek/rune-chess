@@ -14,27 +14,49 @@ void main(){
   gl_Position = projectionMatrix * c;
 }`
 const FLAME_FRAG = /* glsl */ `
-uniform float uTime; varying vec2 vUv; varying float vSeed;
+uniform float uTime; uniform vec3 uWarm, uDeep; varying vec2 vUv; varying float vSeed;
 float h(vec2 p){ return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.5); }
 float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
   return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
 void main(){
-  vec2 p = vUv * 2. - 1.;
-  float t = uTime * 2.4 + vSeed * 20.;
-  p.x += (n(vec2(p.x * 2., p.y * 2. - t)) - .5) * .7 * (vUv.y);
-  float w = .55 * (1. - vUv.y) + .03;
-  float body = smoothstep(w, w * .2, abs(p.x)) * smoothstep(0., .12, vUv.y);
-  body *= smoothstep(.2, .75, n(vec2(p.x * 3., vUv.y * 3. - t * 1.2)) + (1. - vUv.y) * .75);
-  vec3 col = mix(vec3(1., .22, .03), vec3(1., .75, .3), body * (1. - vUv.y * .6));
-  gl_FragColor = vec4(col * body * 1.5, 1.);
+  // Огонь занимает низ щита, выше дым и искры
+  vec2 p = vec2(vUv.x * 2. - 1., vUv.y * 1.6);
+  float t = uTime * 2.2 + vSeed * 20., y = p.y;
+  // Два слоя завихрений: крупные раскачивают язык, мелкие рвут край
+  float big = n(vec2(p.x * 1.4 + vSeed * 9., y * 1.6 - t)) - .5, small = n(vec2(p.x * 5., y * 4.5 - t * 1.9)) - .5;
+  float x = p.x + (big * .75 + small * .3) * y;
+  float lick = .82 + .3 * (n(vec2(t * .8, vSeed * 30.)) - .5); // язык то выше, то ниже
+  float rise = clamp(y / lick, 0., 1.);
+  float w = .5 * sqrt(clamp(rise * 7., 0., 1.)) * pow(1. - rise, .75);
+  float d = abs(x) / max(w, .001);
+  float tear = smoothstep(.1, .6, n(vec2(x * 4.5, y * 3.4 - t * 1.5)) + (1. - rise) * .8);
+  float outer = smoothstep(1., .25, d) * tear * step(y, lick);
+  float inner = smoothstep(.62, .0, d) * smoothstep(.75, .15, rise) * tear;
+  vec3 col = mix(uDeep, uWarm, smoothstep(.1, .9, outer)) * outer * 1.05 + mix(uWarm, vec3(1.), .55) * inner * 1.1;
+  // У самой чаши пламя прозрачное и синеватое, как настоящее
+  col *= smoothstep(.01, .16, y);
+  col += vec3(.05, .16, .5) * smoothstep(1., 0., length(vec2(p.x / .4, (y - .11) / .1)));
+  // Искры отрываются и гаснут
+  for (int i = 0; i < 4; i++) {
+    float s = float(i) + vSeed * 13., life = fract(t * .21 + h(vec2(s, 3.)));
+    vec2 at = vec2((h(vec2(s, floor(t * .21 + h(vec2(s, 3.))))) - .5) * .5 + sin(life * 7. + s) * .16 * life, .25 + life * 1.25);
+    col += uWarm * smoothstep(.035, 0., length((p - at) * vec2(1., 1.35))) * (1. - life) * 2.;
+  }
+  float smoke = smoothstep(.45, .95, n(vec2(p.x * 2. + big, y * 2. - t * .55)) + .25) * smoothstep(.55, 1., y) * smoothstep(1.6, 1.05, y) * smoothstep(.75, .1, abs(p.x + big * .5));
+  gl_FragColor = vec4(col * 1.25 + vec3(.018, .016, .02) * smoke, smoke * .32);
 }`
+
+const FIRE = {warm: 0xffcf7a, deep: 0xff5a10, light: 0xff7a2c}
+/** Цвет огней, когда партия решена: золотой у белых, синий у чёрных */
+const VICTORY = {w: {warm: 0xffe9a0, deep: 0xffa21a, light: 0xffb84a}, b: {warm: 0xa8dcff, deep: 0x1466ff, light: 0x3a8cff}} as const
 
 /** Зал над пропастью: всё, что не относится к самой партии. */
 export class Temple {
   readonly root = new THREE.Group()
   #flame = new THREE.ShaderMaterial({
-    vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG, uniforms: {uTime: {value: 0}},
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG, uniforms: {uTime: {value: 0}, uWarm: {value: new THREE.Color(FIRE.warm)}, uDeep: {value: new THREE.Color(FIRE.deep)}},
+    // Огонь прибавляется к фону, а дым его затеняет
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
   })
   #torches: {light: THREE.PointLight; base: number; seed: number}[] = []
   #embers: THREE.Points
@@ -74,23 +96,24 @@ export class Temple {
   }
 
   #lights() {
-    this.root.add(new THREE.HemisphereLight(0x7387b0, 0x16263f, 0.6))
-    const key = new THREE.DirectionalLight(0xffd9a8, 2.4)
-    key.position.set(-7, 9, 1.5)
+    this.root.add(new THREE.HemisphereLight(0x7387b0, 0x16263f, 0.5))
+    // Главный свет это прожектор с мягким краем: он падает только на доску, поэтому зал остаётся в полутьме
+    const key = new THREE.SpotLight(0xffdcb0, 3.1, 0, 0.36, 0.45, 0)
+    key.position.set(-12, 16.5, 3.4)
     key.castShadow = true
     key.shadow.mapSize.set(2048, 2048)
-    Object.assign(key.shadow.camera, {left: -6, right: 6, top: 6, bottom: -6, near: 2, far: 22})
+    Object.assign(key.shadow.camera, {near: 11, far: 30})
     key.shadow.bias = -0.0006
     key.shadow.normalBias = 0.025
     key.shadow.radius = 4
     // Холодный свет сзади очерчивает тёмные статуи
-    const rimA = new THREE.DirectionalLight(0x6d9dff, 1.7)
+    const rimA = new THREE.DirectionalLight(0x6d9dff, 1.45)
     rimA.position.set(5, 5, -8)
     const rimB = new THREE.DirectionalLight(0x6d9dff, 0.9)
     rimB.position.set(-4, 4, 9)
-    this.root.add(key, rimA, rimB)
+    this.root.add(key, key.target, rimA, rimB)
     for (const [x, z, seed] of [[-5.6, -5.2, 0], [5.6, -5.2, 2.1], [-5.6, 5.2, 4.4], [5.6, 5.2, 1.2]] as const) {
-      const light = new THREE.PointLight(0xff7a2c, 20, 12, 1.8)
+      const light = new THREE.PointLight(FIRE.light, 20, 12, 1.8)
       light.position.set(x, 2.2, z)
       this.#torches.push({light, base: 20, seed})
       this.root.add(light)
@@ -127,10 +150,21 @@ export class Temple {
     return pts
   }
 
+  /** Огни переходят к цвету победителя, k от 0 до 1 */
+  mood(winner: Color, k: number) {
+    const to = VICTORY[winner]
+    const u = this.#flame.uniforms
+    ;(u.uWarm!.value as THREE.Color).set(FIRE.warm).lerp(new THREE.Color(to.warm), k)
+    ;(u.uDeep!.value as THREE.Color).set(FIRE.deep).lerp(new THREE.Color(to.deep), k)
+    this.#power = 1 + 0.5 * k
+    for (const {light} of this.#torches) light.color.set(FIRE.light).lerp(new THREE.Color(to.light), k)
+  }
+  #power = 1
+
   update(time: number, dt: number) {
     this.#flame.uniforms.uTime!.value = this.#time.value = time
     for (const t of this.#torches)
-      t.light.intensity = t.base * (0.82 + 0.12 * Math.sin(time * 9 + t.seed) + 0.1 * Math.sin(time * 14.3 + t.seed * 5))
+      t.light.intensity = t.base * this.#power * (0.82 + 0.12 * Math.sin(time * 9 + t.seed) + 0.1 * Math.sin(time * 14.3 + t.seed * 5))
     this.#hall.update(time)
     const p = this.#embers.geometry.getAttribute('position') as THREE.BufferAttribute
     for (let i = 0; i < p.count; i++) {

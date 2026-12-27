@@ -8,6 +8,7 @@
 - `src/home.ts`: главный экран, кадры зала в `src/menu/` сняты в `/tools/poster.html`
 - `src/deal.ts`: окно сдачи и ничьей; сами правила в `src/game.ts`, по сети и в ссылке идут вместе с ходами
 - `public/icon-*.png`, `public/preview.jpg`: значок и картинка для ссылки в чатах, нарисованы в `/tools/icon.html`. Адрес сайта для картинки записан в `index.html`
+- `src/hud.ts`: таблички игроков, взятые фигуры и список ходов
 - `src/end.ts`: экран конца партии и реванш
 - `src/relay.ts`: зашифрованный запасной канал через публичные реле Nostr
 - `src/scene/`: 3D-сцена (Three.js): `table.ts` доска, `hall.ts` зал вокруг, `statues.ts` фигуры, `acts.ts` бои

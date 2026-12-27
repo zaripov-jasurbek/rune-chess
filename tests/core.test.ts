@@ -1,9 +1,10 @@
 import {Chess} from 'chess.js'
 import {describe, expect, it} from 'vitest'
 import {Game, offerStands, replay} from '../src/game'
+import {movesHtml, takenHtml} from '../src/hud'
 import {makeHash, newSecret, nextSecret, packMoves, parseHash, unpackMoves} from '../src/link'
 import {makeCipher} from '../src/relay'
-import {attack, turnTo, walk} from '../src/scene/acts'
+import {attack, fall, FALL, fallWay, turnTo, walk} from '../src/scene/acts'
 import index from '../src/sound.json'
 import {resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
@@ -198,6 +199,40 @@ describe('конец партии', () => {
     expect(next).not.toBe(secret)
     expect(await nextSecret(next)).not.toBe(secret)
     expect(parseHash(makeHash({secret: next, color: 'b', moves: []}))?.secret).toBe(next)
+  })
+})
+
+describe('гибель короля', () => {
+  it('падает на свободные клетки, а если тесно, не падает', () => {
+    const busy = (...cells: string[]) => (x: number, z: number) => cells.includes(`${x},${z}`)
+    expect(fallWay([0.5, 0.5], busy('1.5,0.5'))).toEqual([-1, 0])
+    expect(fallWay([0.5, 0.5], busy('1.5,0.5', '-0.5,0.5', '0.5,2.5'))).toEqual([0, -1])
+    expect(fallWay([3.5, 0.5], () => false)).toEqual([-1, 0]) // с доски падать не хочет
+    expect(fallWay([0.5, 0.5], () => true)).toBeNull()
+  })
+  it('ложится набок в нужную сторону', () => {
+    for (const way of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) for (const yaw of [0, Math.PI]) {
+      const {pose} = fall([0.5, 0.5], way, yaw)
+      expect(pose(0)).toMatchObject({x: 0.5, z: 0.5, roll: expect.closeTo(0)})
+      const p = pose(FALL.time)
+      expect(Math.abs(p.roll)).toBeCloseTo(1.64)
+      // Правый бок статуи при угле yaw смотрит в (cos, -sin)
+      const s = Math.sign(p.roll)
+      expect([s * Math.cos(p.yaw), -s * Math.sin(p.yaw)]).toEqual([expect.closeTo(way[0]), expect.closeTo(way[1])])
+    }
+  })
+})
+
+describe('экран партии', () => {
+  it('показывает ходы по-русски, взятые фигуры и перевес', () => {
+    const g = new Game('e2e4 d7d5 e4d5 d8d5 b1c3 d5e5'.split(' '))
+    const h = g.history()
+    expect(h.map(m => m.text)).toEqual(['e4', 'd5', 'exd5', 'Фxd5', 'Кc3', 'Фe5+'])
+    expect(g.balance()).toBe(0)
+    expect(takenHtml(h, 'w', 0)).toContain('piece b')
+    expect(takenHtml(h, 'b', -2)).toContain('+2')
+    expect(takenHtml(h, 'w', -2)).not.toContain('+')
+    expect(movesHtml(h).match(/<li>/g)).toHaveLength(3)
   })
 })
 

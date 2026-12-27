@@ -225,6 +225,24 @@ export const runeMaterial = (color: THREE.ColorRepresentation, map: THREE.Textur
   return m
 }
 
+/** Тёмный контур: та же фигура чуть толще и вывернутая наизнанку. Отделяет фигуры одного цвета друг от друга */
+export const contourMaterial = (color: THREE.ColorRepresentation, width: number, bend: Bend) => {
+  const m = new THREE.MeshBasicMaterial({color, side: THREE.BackSide})
+  addBend(m, bend)
+  const inner = m.onBeforeCompile
+  m.onBeforeCompile = (s, r) => {
+    inner.call(m, s, r)
+    s.uniforms.uWidth = {value: width}
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWidth;')
+      .replace('transformed = vBent = bend(transformed, 1.);', 'transformed = vBent = bend(transformed, 1.) + normalize(bend(normal, 0.)) * uWidth;')
+      // Отодвигаем вдоль взгляда: на экране место то же, но сквозь саму фигуру контур не проступает
+      .replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position = projectionMatrix * vec4(mvPosition.xyz * (1. - .2 / mvPosition.z), 1.);')
+  }
+  m.customProgramCacheKey = () => 'contour'
+  return m
+}
+
 /** Та же лента, но без тёмной подложки: знаки висят в воздухе. */
 export const ghostRuneMaterial = (color: THREE.ColorRepresentation, map: THREE.Texture) =>
   new THREE.MeshBasicMaterial({color, map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false})

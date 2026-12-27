@@ -4,6 +4,7 @@ import {Board, type BoardOptions, type BoardView} from './board'
 import {showDeal} from './deal'
 import {type EndScreen, showEnd} from './end'
 import {type End, Game, offerStands, other, replay} from './game'
+import {movesHtml, plateHtml, takenHtml} from './hud'
 import {homeHtml, lightHome, type Recent} from './home'
 import {makeHash, newSecret, nextSecret, parseHash} from './link'
 import {Net, type Talk} from './net'
@@ -108,6 +109,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     <section class="game">
       <div id="top">
         <header><button id="back" aria-label="В меню">Меню</button><div id="state"><div id="link" role="status"></div><button id="deal" aria-label="Ничья или сдача" title="Ничья или сдача" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V3.5"/><path class="body" d="M6 4.5c4-2.6 7 2.4 12.5 0v8.6c-5.5 2.4-8.5-2.6-12.5 0z"/></svg></button><button id="sound" aria-label="Звук"></button></div></header>
+        ${plateHtml('foe', other(me))}
         <div id="turn" role="status"></div>
       </div>
       <div id="slot"><p id="loading">Открываю храм…</p></div>
@@ -119,7 +121,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
           <div class="more"><button class="primary" id="agree">Принять</button><button id="refuse">Отказаться</button></div>
         </div>
         <button class="primary" id="rematch" hidden>Реванш</button>
-        <div id="invite">
+        <div id="invite" hidden>
           <canvas id="qr" aria-label="QR-код приглашения"></canvas>
           <div class="side">
             <p id="hint"></p>
@@ -127,10 +129,15 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
             <button id="copy">Копировать</button>
           </div>
         </div>
+        ${plateHtml('mine', me, '<button id="call" aria-expanded="false" aria-controls="invite" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4.2 4.2 0 0 0 6 0l3.2-3.2a4.2 4.2 0 0 0-6-6L12 6M14 10a4.2 4.2 0 0 0-6 0l-3.2 3.2a4.2 4.2 0 0 0 6 6L12 18"/></svg><span></span></button>')}
+        <ol id="moves" aria-label="Ходы партии" tabindex="0" hidden></ol>
       </div>
     </section>`
 
   let drawnFor = ''
+  /** Приглашение открыто? Пока не нажали кнопку, решаем сами: в новой партии друга ещё надо позвать */
+  let opened: boolean | null = null
+  let listed = ''
   const net = new Net({
     secret, color: me, relayOnly,
     moves: () => game.moves,
@@ -246,7 +253,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
   const onEnd = () => {
     if (ended || conflict || net.seatTaken) return
     ended = true
-    setTimeout(openEnd, already ? 0 : 1100)
+    setTimeout(openEnd, already ? 0 : game.ending()?.winner && !flat ? 500 : 1100)
   }
   signal.addEventListener('abort', () => screen?.close())
   const canMove = () => canMoveOn() && game.turn === me
@@ -257,7 +264,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     update()
   }
   const session: NonNullable<typeof current> = {net, stop, board: null}
-  void makeBoard({game, me, canMove, onMove, onEnd}).then(board => {
+  void makeBoard({game, me, canMove, onMove, onEnd, intro: !game.over}).then(board => {
     if (signal.aborted) return board.dispose()
     session.board = board
     $('#slot').replaceChildren(board.el)
@@ -272,8 +279,28 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     update()
   })
 
+  /** Таблички игроков, взятые фигуры и список ходов */
+  function plates() {
+    const theirs = !game.over && game.turn !== me
+    $('#foe').classList.toggle('active', theirs)
+    $('#mine').classList.toggle('active', !game.over && !theirs)
+    setText('#foe b', theirs ? 'Ход соперника' : 'Соперник')
+    setText('#mine b', !game.over && !theirs ? 'Твой ход' : 'Ты')
+    const key = game.moves.join()
+    if (key === listed) return
+    listed = key
+    const history = game.history()
+    $('#foe .taken').innerHTML = takenHtml(history, other(me), game.balance())
+    $('#mine .taken').innerHTML = takenHtml(history, me, game.balance())
+    const list = $('#moves')
+    list.hidden = !history.length
+    list.innerHTML = movesHtml(history)
+    list.scrollTo({left: list.scrollWidth, top: list.scrollHeight})
+  }
+
   function status() {
     if (signal.aborted) return
+    plates()
     const link = net.link
     const el = $('#link')
     el.className = link
@@ -285,6 +312,8 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
       : conflict
         ? 'Партии на двух телефонах разошлись. Начните новую игру.'
         : '')
+    // Чей ход, видно по табличкам. Крупно пишем только важное, остальное слышит экранный диктор
+    $('#turn').classList.toggle('quiet', !game.over && !game.check)
     // После конца партии ссылку показываем тому, кто её закончил: друг мог этого не увидеть.
     const waiting = link === 'offline' && !net.seatTaken && !conflict && !called && (!game.over || last())
     screen?.hint(called ? 'Друг зовёт на реванш и уже ждёт'
@@ -299,8 +328,12 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     setText('#offer p', question ? 'Друг предлагает ничью' : '')
     setText('#say', !live ? '' : offered() ? 'Ничья предложена, ждём ответа' : refusedAt === game.moves.length ? 'Друг отказался от ничьей' : '')
     // Сначала ответ на ничью, потом ссылка: согласие попадёт в неё
-    $('#invite').hidden = !waiting || question
-    if (!waiting || question) return
+    const open = opened ?? !game.moves.length
+    $('#call').hidden = !waiting || question
+    $('#call').setAttribute('aria-expanded', String(open))
+    setText('#call span', open ? 'Свернуть' : !game.moves.length ? 'Позвать' : game.over ? 'Итог другу' : game.turn === me ? 'Ссылка' : 'Отправить ход')
+    $('#invite').hidden = !waiting || question || !open
+    if (!waiting || question || !open) return
     setText('#hint', !game.moves.length
       ? rematch
         ? `Реванш: теперь ты играешь ${me === 'w' ? 'белыми' : 'чёрными'}. Ждём друга, ему пришло приглашение. Если он уже вышел, отправь ссылку.`
@@ -326,6 +359,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     status()
   }
 
+  $('#call').onclick = () => { opened = $('#invite').hidden !== false; status() }
   $('#back').onclick = () => home()
   $('#rematch').onclick = () => { $<HTMLButtonElement>('#rematch').disabled = true; void again() }
   const speaker = () => {

@@ -165,6 +165,44 @@ export const walk = ({type, from: [x0, z0], to: [x1, z1], y0, face, rest, bow = 
   }
 }
 
+/** Куда упасть королю, чтобы не лечь на соседей: null, если вокруг тесно. at это клетка короля, busy говорит, занята ли точка */
+export const fallWay = ([x, z]: Point, busy: (x: number, z: number) => boolean): Point | null => {
+  let best: Point | null = null
+  let least = Infinity
+  // Сначала вбок: так падение лучше всего видно обоим игрокам
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    if (busy(x + dx, z + dz)) continue
+    const out = Math.abs(x + dx) > 4 || Math.abs(z + dz) > 4
+    const cost = (busy(x + dx * 2, z + dz * 2) ? 3 : 0) + (out ? 2 : 0) + (dx ? 0 : 0.5)
+    if (cost < least) [best, least] = [[dx, dz], cost]
+  }
+  return least < 3 ? best : null
+}
+
+export const FALL = {snap: 0.6, land: 2.05, time: 2.75} as const
+/** Гибель короля: отшатнулся, клинок сломался, качнулся и рухнул набок в сторону way */
+export const fall = (at: Point, way: Point, yaw: number): {pose: (t: number) => Pose; side: number} => {
+  // Падать можно на правый или на левый бок: берём тот, к которому ближе повернуться
+  const [right, left] = [turnTo(yaw, Math.atan2(-way[1], way[0])), turnTo(yaw, Math.atan2(way[1], -way[0]))]
+  const side = Math.abs(right) <= Math.abs(left) ? 1 : -1
+  const turn = track([0.2, 0], [1.3, side > 0 ? right : left])
+  const roll = track([0.5, 0], [0.95, -0.1], [1.4, 0.13], [FALL.land, 1.64, 'rush'], [FALL.land + 0.12, 1.57], [FALL.land + 0.26, 1.64])
+  const lean = track([0.1, 0], [0.45, -0.22], [0.8, 0.1], [1.4, 0.3], [FALL.land, 0.1])
+  const arm = track([0.1, 0], [FALL.snap, 0.5], [1.2, 0])
+  const glow = track([0, 1], [0.35, 3], [FALL.snap, 1.6], [FALL.land, 0.5], [FALL.time, 0.12])
+  return {
+    side,
+    pose: t => {
+      const r = roll(t)
+      const push = 0.4 * (1 - Math.cos(r)) // опирается на край постамента
+      return {
+        ...still, x: at[0] + way[0] * push, y: 0, z: at[1] + way[1] * push, yaw: yaw + turn(t), roll: r * side,
+        lean: lean(t), twist: 0.12 * Math.sin(t * 9) * Math.max(0, 1 - t / 1.4), arm: arm(t), glow: glow(t)
+      }
+    }
+  }
+}
+
 /** Удар до общей обработки: про защиту он ещё не знает */
 type Strike = Omit<Act, 'victim'> & {victim: (t: number) => {y: number; lean: number; shiver: number; glow: number}}
 

@@ -5,7 +5,7 @@ import type {Pose} from './acts'
 import {CLAY, type Detail} from './figure'
 import {glowParts} from './glow'
 import {type Chunk, shatter} from './shatter'
-import {type Bend, bendShadow, runeMaterial, runeTexture, stone, type StoneOptions} from './stone'
+import {type Bend, bendShadow, contourMaterial, runeMaterial, runeTexture, stone, type StoneOptions} from './stone'
 import {JOINT} from './swing'
 
 type Pt = readonly [r: number, y: number]
@@ -197,7 +197,32 @@ const king = (): Shape => ({
 
 const BUILD = {p: pawn, r: rook, n: knight, b: bishop, q: queen, k: king}
 
-export const SIZE = 1.1
+/** Во сколько раз увеличить лепку. Рост на доске: пешка 0.8, ладья 1.1, конь 1.25, слон 1.45, ферзь 1.7, король 2 клетки */
+export const SIZE: Record<PieceSymbol, number> = {p: 0.9, r: 1.04, n: 1.06, b: 1.01, q: 1.2, k: 1.17}
+
+/** Крест короля и корона ферзя крупнее вылепленных: сверху фигуру узнают по ним. [откуда по высоте, вширь, вверх] */
+const CROWN: Partial<Record<PieceSymbol, readonly [from: number, wide: number, tall: number]>> = {k: [9.75 * CLAY, 1.5, 1.15], q: [8.55 * CLAY, 1.35, 1.15]}
+const crowned = (g: G, type: PieceSymbol) => {
+  const crown = CROWN[type]
+  if (!crown) return
+  const [from, wide, tall] = crown
+  const p = g.getAttribute('position') as THREE.BufferAttribute
+  for (let i = 0; i < p.count; i++) {
+    const up = p.getY(i) - from
+    if (up <= 0) continue
+    const k = 1 + (wide - 1) * THREE.MathUtils.smoothstep(up, 0, 0.09)
+    p.setXYZ(i, p.getX(i) * k, from + up * tall, p.getZ(i) * k)
+  }
+}
+/** Низ фигуры темнее верха: светлая голова передней видна на тёмном подоле задней */
+const grounded = (g: G, height: number) => {
+  const p = g.getAttribute('position') as THREE.BufferAttribute
+  const ao = g.getAttribute('aAo') as THREE.BufferAttribute
+  for (let i = 0; i < p.count; i++) ao.setX(i, ao.getX(i) * (0.5 + 0.5 * THREE.MathUtils.smoothstep(p.getY(i), 0.08, height * 0.72)))
+}
+/** Чем важнее фигура, тем ярче на ней металл: пешка в тусклой бронзе, король в чистом золоте */
+const RICH: Record<PieceSymbol, number> = {p: 0.42, r: 0.6, n: 0.68, b: 0.75, q: 1, k: 1.08}
+const CONTOUR = {w: 0x120a04, b: 0x04060f} as const
 
 export const LOOK = {
   w: {stone: 0xbb9a63, rune: 0xff8a14},
@@ -217,8 +242,14 @@ export class Statue {
   #rune: THREE.MeshBasicMaterial
   #base: THREE.Color
   #body: THREE.Mesh
+  #contour: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
   #bend: Bend
   #moving = false
+  #blade: THREE.Mesh | null = null
+  /** Насколько повернулась к выбранной фигуре: сейчас и куда тянется */
+  #turned = 0
+  #seen = 0
+  gaze = 0
   /** Угол покоя: соперники смотрят друг на друга, коня чуть разворачиваем, чтобы был виден профиль. */
   readonly yaw: number
 
@@ -233,7 +264,9 @@ export class Statue {
     this.#rune = runeMaterial(rune, signs, this.#bend) // камни и надписи гнутся вместе с телом
     this.#base = new THREE.Color(rune)
     const runes = new THREE.Mesh(shape.runes, this.#rune)
-    this.root.add(mesh, runes)
+    this.#contour = new THREE.Mesh(shape.body, contourMaterial(CONTOUR[color], 0.024, this.#bend))
+    this.#contour.renderOrder = -3.5
+    this.root.add(mesh, runes, this.#contour)
     // Сначала фигуры: они закрывают доску и зал, и закрытое не считается зря
     mesh.renderOrder = -4
     const detail = shape.body.userData.detail as Detail | undefined
@@ -244,10 +277,11 @@ export class Statue {
         const pixels = (shape.height * this.root.scale.y * r.domElement.height) / 2 / far
         shape.body.setDrawRange(...(this.#moving || pixels > SMALL ? detail.full : detail.small))
       }
+      this.#contour.onBeforeRender = () => shape.body.setDrawRange(...detail.shade) // контуру, как и тени, нужен только силуэт
       mesh.onBeforeShadow = () => shape.body.setDrawRange(...detail.shade)
     }
     this.root.name = 'фигуры'
-    this.root.scale.setScalar(SIZE)
+    this.root.scale.setScalar(SIZE[type])
     this.root.rotation.order = 'YXZ'
     this.root.rotation.y = this.yaw = this.face + (type === 'n' ? 1.15 : 0)
   }
@@ -256,6 +290,13 @@ export class Statue {
     return this.color === 'w' ? 0 : Math.PI
   }
 
+  get size() {
+    return SIZE[this.type]
+  }
+  /** Угол, под которым фигура стоит прямо сейчас */
+  get facing() {
+    return this.yaw + this.#turned
+  }
   /** Ставит позу. На время движения камень подменяется гнущимся. */
   pose(p: Pose) {
     if (!this.#moving) {
@@ -265,15 +306,16 @@ export class Statue {
     }
     this.#bend.pose.value.set(p.lean, p.twist, p.arm)
     // Наклон идёт через край постамента, он не должен уходить в плиту
-    const edge = 0.33 * SIZE * (Math.abs(Math.sin(p.pitch)) + Math.abs(Math.sin(p.roll)))
+    const edge = 0.33 * this.size * (Math.abs(Math.sin(p.pitch)) + Math.abs(Math.sin(p.roll)))
     this.root.position.set(p.x, p.y + edge, p.z)
     this.root.rotation.set(-p.pitch, p.yaw, -p.roll)
     this.glow = p.glow
   }
   /** Где статуя окажется в этой позе (для следа от клинка) */
-  static place(p: Pose) {
+  static place(p: Pose, type: PieceSymbol) {
+    const s = SIZE[type]
     return new THREE.Matrix4().compose(
-      new THREE.Vector3(p.x, p.y, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(-p.pitch, p.yaw, -p.roll, 'YXZ')), new THREE.Vector3(SIZE, SIZE, SIZE))
+      new THREE.Vector3(p.x, p.y, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(-p.pitch, p.yaw, -p.roll, 'YXZ')), new THREE.Vector3(s, s, s))
   }
   /** Движение закончено: обычный камень, ровная стойка */
   relax() {
@@ -286,34 +328,92 @@ export class Statue {
       this.#moving = false
     }
     this.root.position.y = 0
+    this.#turned = this.gaze = 0
     this.root.rotation.set(0, this.yaw, 0)
     this.glow = 1
   }
 
+  /** Клинок короля отламывается у гарды: дальше он летит сам. null, если его нельзя отделить */
+  snap(): THREE.Mesh | null {
+    const g = this.#body.geometry
+    const arm = g.getAttribute('aArm') as THREE.BufferAttribute | undefined
+    const detail = g.userData.detail as Detail | undefined
+    if (this.type !== 'k' || !arm || !detail || !g.index || this.#blade) return null
+    const pos = g.getAttribute('position') as THREE.BufferAttribute
+    const [body, blade]: [number[], number[]] = [[], []]
+    const [from, count] = detail.full
+    for (let i = from; i < from + count; i += 3) {
+      const t = [g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)]
+      ;(t.every(v => arm.getX(v) > 0.9 && pos.getY(v) < 4.85 * CLAY) ? blade : body).push(...t)
+    }
+    if (!blade.length) return null
+    const part = (index: number[]) => {
+      const p = new THREE.BufferGeometry()
+      for (const [name, a] of Object.entries(g.attributes)) p.setAttribute(name, a)
+      p.setIndex(index)
+      return p
+    }
+    this.root.updateMatrixWorld()
+    this.#blade = new THREE.Mesh(part(blade), this.stone)
+    this.#blade.castShadow = true
+    // Крутится клинок вокруг своей середины, а не вокруг ног короля
+    this.#blade.geometry.setAttribute('position', pos.clone())
+    this.#blade.geometry.translate(0, -3.2 * CLAY, 1.28 * CLAY)
+    this.#blade.position.set(0, 3.2 * CLAY, -1.28 * CLAY).applyMatrix4(this.root.matrixWorld)
+    this.#blade.quaternion.copy(this.root.quaternion)
+    this.#blade.scale.copy(this.root.scale)
+    this.#body.geometry = this.#contour.geometry = part(body)
+    // Надпись была на клинке, без него она висела бы в воздухе
+    const runes = this.root.children[1] as THREE.Mesh
+    const held = runes.geometry.getAttribute('aArm')
+    const lit: number[] = []
+    const idx = runes.geometry.index!
+    for (let i = 0; i < idx.count; i += 3) if (held.getX(idx.getX(i)) < 0.5) lit.push(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2))
+    const rest = new THREE.BufferGeometry()
+    for (const [name, a] of Object.entries(runes.geometry.attributes)) rest.setAttribute(name, a)
+    rest.setIndex(lit)
+    runes.geometry = rest
+    return this.#blade
+  }
+
+  /** Возвращает true, если фигура поворачивается и её тень надо перерисовать */
   update(time: number) {
+    const dt = Math.min(0.1, Math.max(0, time - this.#seen))
+    this.#seen = time
+    let turning = false
+    if (!this.#moving) {
+      const step = (this.gaze - this.#turned) * (1 - Math.exp(-dt * 6))
+      turning = Math.abs(step) > 1e-4
+      this.#turned = turning ? this.#turned + step : this.gaze
+      // Едва заметно дышит, а король под шахом дрожит
+      const fear = this.danger ? 0.022 * Math.sin(time * 38) * (0.55 + 0.45 * Math.sin(time * 5)) : 0
+      this.root.rotation.set(fear * 0.5, this.facing + 0.022 * Math.sin(time * 0.8 + this.phase), fear)
+    }
     const flicker = 0.86 + 0.1 * Math.sin(time * 1.7 + this.phase) + 0.04 * Math.sin(time * 5.3 + this.phase * 3)
     const alarm = this.danger * (0.6 + 0.4 * Math.sin(time * 6))
     this.#rune.color.copy(this.#base).lerp(DANGER, Math.min(1, this.danger))
       .multiplyScalar((this.glow * flicker + alarm) * 1.9)
+    return turning
   }
   dispose() {
     this.relax()
     this.#rune.dispose()
+    this.#contour.material.dispose()
   }
 }
 
 /** Геометрия и материалы общие, их создаём один раз. */
 export class StatueFactory {
   readonly #clayLook: Record<Color, StoneOptions>
-  readonly #clay: Record<Color, THREE.MeshStandardMaterial>
+  /** Камень свой у каждого вида: отличается блеск металла */
+  readonly #clay = new Map<string, {stone: THREE.MeshStandardMaterial; look: StoneOptions}>()
   /** env: что отражается в металле */
   constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map(), env: THREE.Texture | null = null) {
     const clay = {scale: 2.6, bump: 0.02, crack: 0, ao: true, env}
     this.#clayLook = {
       w: {...clay, color: 0xb8a987, roughness: 0.7, metal: 0xffc45c},
-      b: {...clay, color: 0x5a6da3, roughness: 0.45, metal: 0xe4ecff}
+      b: {...clay, color: 0x6a80bd, roughness: 0.45, metal: 0xe4ecff}
     }
-    this.#clay = {w: stone(this.#clayLook.w), b: stone(this.#clayLook.b)}
   }
   #bodyLook = {
     w: {color: LOOK.w.stone, scale: 2.6, bump: 0.03, crack: 0.16},
@@ -329,16 +429,29 @@ export class StatueFactory {
     if (s) return s
     const body = this.sculpted.get(type)
     if (body) {
+      crowned(body, type)
       body.computeBoundingBox()
-      s = {body, runes: glowParts(type, band(clayBand(type)), SOLID_U), height: body.boundingBox!.max.y, sculpted: true}
+      grounded(body, body.boundingBox!.max.y)
+      const runes = glowParts(type, band(clayBand(type)), SOLID_U)
+      crowned(runes, type)
+      s = {body, runes, height: body.boundingBox!.max.y, sculpted: true}
     } else s = BUILD[type]()
     this.#shapes.set(type, s)
     return s
   }
   make(type: PieceSymbol, color: Color) {
     const shape = this.shape(type)
-    const [body, look] = shape.sculpted ? [this.#clay, this.#clayLook] : [this.#body, this.#bodyLook]
-    return new Statue(type, color, shape, body[color], look[color], LOOK[color].rune, this.#texture)
+    const {stone: body, look} = shape.sculpted ? this.#material(type, color) : {stone: this.#body[color], look: this.#bodyLook[color]}
+    return new Statue(type, color, shape, body, look, LOOK[color].rune, this.#texture)
+  }
+  #material(type: PieceSymbol, color: Color) {
+    let m = this.#clay.get(color + type)
+    if (!m) {
+      const base = this.#clayLook[color]
+      const look = {...base, metal: new THREE.Color(base.metal).multiplyScalar(RICH[type])}
+      this.#clay.set(color + type, (m = {stone: stone(look), look}))
+    }
+    return m
   }
   /** Куски расколотой фигуры, считаем один раз на вид */
   chunks(type: PieceSymbol) {
@@ -353,9 +466,7 @@ export class StatueFactory {
     }
     for (const c of [...this.#chunks.values()].flat()) c.geometry.dispose()
     this.#texture.dispose()
-    for (const c of ['w', 'b'] as const) {
-      this.#body[c].dispose()
-      this.#clay[c].dispose()
-    }
+    for (const c of ['w', 'b'] as const) this.#body[c].dispose()
+    for (const m of this.#clay.values()) m.stone.dispose()
   }
 }

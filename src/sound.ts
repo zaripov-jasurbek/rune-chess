@@ -149,6 +149,16 @@ export class Voices {
     if (by === 'r') this.#play('landHeavy', {pan, rate: 0.78, loud: 4, echo: 0.5})
   }
 
+  /** Клинок короля ломается и звенит о плиту */
+  snap(pan = 0) {
+    this.#play('metalLight', {pan, echo: 0.5})
+  }
+  /** Каменный король рухнул */
+  topple(pan = 0) {
+    this.#play('landHeavy', {pan, rate: 0.8, loud: 4, echo: 0.6})
+    this.#play('metalHeavy', {pan, loud: -5, echo: 0.5})
+  }
+
   // ---------- знаки ----------
 
   lift(pan = 0) {

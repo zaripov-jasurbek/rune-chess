@@ -1,4 +1,7 @@
-import {Chess, type Color, type Move, type Square} from 'chess.js'
+import {Chess, type Color, type Move, type PieceSymbol, type Square} from 'chess.js'
+
+const LETTER: Record<string, string> = {K: 'Кр', Q: 'Ф', R: 'Л', B: 'С', N: 'К'}
+export const WORTH: Record<PieceSymbol, number> = {p: 1, n: 3, b: 3, r: 5, q: 9, k: 0}
 
 export const other = (c: Color): Color => (c === 'w' ? 'b' : 'w')
 
@@ -71,6 +74,15 @@ export class Game {
 
   get lastMove(): Move | undefined {
     return this.#chess.history({verbose: true}).at(-1)
+  }
+
+  /** Ходы для списка: русская запись и кого взяли */
+  history(): {text: string; color: Color; captured?: PieceSymbol}[] {
+    return this.#chess.history({verbose: true}).map(m => ({text: m.san.replace(/[KQRBN]/g, p => LETTER[p]!), color: m.color, captured: m.captured}))
+  }
+  /** Перевес в пешках: больше нуля у белых */
+  balance() {
+    return this.pieces().reduce((sum, p) => sum + WORTH[p.type] * (p.color === 'w' ? 1 : -1), 0)
   }
 
   pieces() {

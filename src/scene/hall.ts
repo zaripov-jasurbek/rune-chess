@@ -42,17 +42,22 @@ void main(){
   vec2 p = mat2(cos(a), -sin(a), sin(a), cos(a)) * vAt.xz;
   float n = texture2D(uMist, p * .021 + uTime * .0016).r;
   float m = texture2D(uMist, p * .052 - uTime * .0024 + n * .22).r;
-  float fog = smoothstep(.36, .72, n * .55 + m * .5);
-  vec3 col = mix(vec3(.004, .008, .022), vec3(.018, .085, .2), fog);
+  // Мелкий слой даёт туману жилки, иначе вблизи он мыльный
+  float f = texture2D(uMist, p * .13 + uTime * .003 + m * .12).r;
+  float fog = smoothstep(.4, .74, n * .5 + m * .42 + (f - .5) * .34 + .04);
+  float wisp = pow(1. - abs(f + m - 1.) * 2., 6.) * fog;
+  vec3 col = mix(vec3(.003, .006, .018), vec3(.016, .075, .18), fog) + vec3(.02, .1, .2) * wisp;
   col += vec3(.11, .03, .19) * smoothstep(.5, .8, n) * (.4 + m);
   col += vec3(.05, .24, .4) * pow(fog, 4.) * smoothstep(26., 8., r);
   // Огоньки: каждый мерцает сам по себе
-  vec2 g = p * 1.1, c = floor(g);
+  // Без закрутки: она вытягивала огоньки в чёрточки
+  float b = uTime * -.018;
+  vec2 g = mat2(cos(b), -sin(b), sin(b), cos(b)) * vAt.xz * 1.1, c = floor(g);
   vec2 h = textureLod(uMist, (c + .5) / 256., 0.).gr;
   vec2 o = textureLod(uMist, (c.yx + 77.5) / 256., 0.).gg;
   float star = step(.93, h.x) * smoothstep(.13, 0., length(fract(g) - .3 - .4 * o)) * (.55 + .45 * sin(uTime * (1. + o.x * 2.) + h.x * 900.));
   col += vec3(.5, .85, 1.) * star;
-  gl_FragColor = vec4(col * .72 * smoothstep(48., 20., r), 1.);
+  gl_FragColor = vec4(col * .5 * smoothstep(48., 20., r), 1.);
 }`
 
 const PORTAL = /* glsl */ `
@@ -73,6 +78,15 @@ const RAY_VERT = /* glsl */ `varying vec2 vUv; varying float vSoft;
 void main(){ vUv = uv; vec4 v = modelViewMatrix * vec4(position, 1.); vSoft = abs(dot(normalize(normalMatrix * normal), normalize(-v.xyz))); gl_Position = projectionMatrix * v; }`
 const RAY = /* glsl */ `varying vec2 vUv; varying float vSoft; uniform float uTime; uniform vec3 uColor;
 void main(){ gl_FragColor = vec4(uColor * pow(clamp(vSoft, 0., 1.), 2.2) * smoothstep(0., .55, vUv.y) * smoothstep(1., .8, vUv.y) * (.85 + .15 * sin(uTime * .7)), 1.); }`
+
+/** Гранёный кристалл: каждая грань своей яркости, рёбра горят, внутри от корня идёт свет */
+const CUT = /* glsl */ `{
+  float side = dot(normal, normalize(vec3(-.45, .75, .5)));
+  float edge = abs(fract(vCut.x * 6. + .5) - .5);
+  float rim = smoothstep(fwidth(edge) * 1.6 + .012, 0., edge);
+  float core = smoothstep(1.7, -.7, vTall);
+  totalEmissiveRadiance *= vColor.rgb * (.07 + .5 * max(side, 0.) * max(side, 0.) + .34 * core * core) + mix(vColor.rgb, vec3(1.), .5) * rim * .55;
+}`
 
 type Bob = {mesh: THREE.InstancedMesh; i: number; at: THREE.Vector3; turn: THREE.Quaternion; size: THREE.Vector3; root: THREE.Vector3; phase: number; high: number}
 
@@ -119,7 +133,7 @@ export class Hall {
     const gold = new THREE.MeshStandardMaterial({color: 0xb98a45, roughness: 0.42, metalness: 1, envMap: env, envMapIntensity: 0.9})
     this.#columns(far, rock, gold, flame)
     this.#gate(far, foe, rock, gold, paint(FLAT_VERT, PORTAL, {side: THREE.DoubleSide}, new THREE.Color(TINT[foe])))
-    this.#isles(far, foe, me)
+    this.#isles(far, foe, me, env)
 
     // Стражи: те же короли, только великаны из тёмного камня
     const granite = stone({color: 0x59606f, scale: 2.6, bump: 0.02, crack: 0, ao: true, env, roughness: 0.75, metal: 0x9a835a})
@@ -128,6 +142,7 @@ export class Hall {
       const body = g.root.children[0] as THREE.Mesh
       body.material = granite
       body.castShadow = body.receiveShadow = false
+      g.root.children[2]!.visible = false // контур великану не нужен
       g.root.scale.setScalar(3.5)
       g.root.name = 'стражи'
       g.root.position.set(s * 2.75, -4.7, far * 9)
@@ -166,7 +181,7 @@ export class Hall {
     const band = new THREE.CylinderGeometry(0.635, 0.635, 0.3, 32, 1, true).translate(0, 0.955, 0)
     const uv = band.getAttribute('uv') as THREE.BufferAttribute
     for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * 0.9)
-    const plane = new THREE.PlaneGeometry(1.3, 1.9).translate(0, 0.8, 0)
+    const plane = new THREE.PlaneGeometry(1.5, 2.9).translate(0, 1.3, 0)
     // Два малых огня у дальней лестницы, остальные на колоннах. У ближней они закрывали бы свои фигуры
     const posts = [-1, 1].map(x => [x * 1.55, far * 5.35] as [number, number])
     const fires = [...spots, ...posts]
@@ -239,7 +254,7 @@ export class Hall {
   }
 
   /** Летающие скалы с кристаллами */
-  #isles(far: number, foe: Color, me: Color) {
+  #isles(far: number, foe: Color, me: Color, env: THREE.Texture) {
     // x, y, z, размер. z считаем от игрока: плюс это дальняя сторона
     const spots = [
       [-4.6, -2.6, 7.4, 0.75], [4.7, -3.2, 7.9, 0.85], [-1.2, -6.5, 14, 0.9], [4.8, -5, 12.5, 1.1], [-5.2, -5.5, 12, 1.2],
@@ -264,10 +279,12 @@ export class Hall {
     cut.dispose()
     tip.dispose()
     crystal.computeVertexNormals()
-    const shards = new THREE.InstancedMesh(crystal, new THREE.MeshStandardMaterial({color: 0x222222, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.25, flatShading: true}), spots.length * 4)
+    const shards = new THREE.InstancedMesh(crystal, new THREE.MeshStandardMaterial({color: 0x222222, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.12, flatShading: true, envMap: env, envMapIntensity: 0.9}), spots.length * 4)
     // Цвет кристалла у каждого свой, поэтому светимость умножаем на цвет экземпляра
     ;(shards.material as THREE.MeshStandardMaterial).onBeforeCompile = s => {
-      s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb * (.45 + .75 * pow(1. - abs(dot(normal, normalize(vViewPosition))), 1.5));')
+      s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${CUT}`)
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCut; varying float vTall;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCut = uv; vTall = position.y;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vCut; varying float vTall;')
     }
     spots.forEach(([x, y, z, size], i) => {
       const at = new THREE.Vector3(x, y, z * far)
@@ -296,7 +313,7 @@ export class Hall {
   update(time: number) {
     this.#time.value = time
     this.#seals.forEach((s, i) => { s.rotation.y = time * (i % 2 ? -0.045 : 0.03) })
-    this.#sealMat.color.setHex(0x2c86e8).multiplyScalar(0.62 + 0.18 * Math.sin(time * 0.7))
+    this.#sealMat.color.setHex(0x2c86e8).multiplyScalar(0.22 + 0.07 * Math.sin(time * 0.7))
     for (const g of this.#guards) g.update(time * 0.6)
     for (const b of this.#bobs) {
       this.#lift.copy(b.at).y += Math.sin(time * 0.6 + b.phase) * b.high
