@@ -31,6 +31,13 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .game { align-self: start; display: grid; gap: 10px; padding: 8px 0 20px; }
 header { display: flex; justify-content: space-between; align-items: center; padding: 0 12px; }
 header button { border: 0; background: none; padding: 0 4px; }
+#state { display: flex; align-items: center; gap: 2px; }
+#sound { width: 44px; height: 44px; padding: 10px; margin-right: -8px; flex: none; }
+#sound svg { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#sound .body { fill: currentColor; }
+#sound[aria-pressed=false] { color: var(--muted); }
+/* На плоской доске звуков нет */
+.game:not(.full) #sound { display: none; }
 #link { font-size: 15px; color: var(--muted); }
 #link::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--red); margin-right: 7px; }
 #link.direct::before { background: #58d68d; }

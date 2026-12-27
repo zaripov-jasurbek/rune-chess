@@ -9,6 +9,7 @@ import {askPromotion} from '../promo'
 import {type Act, attack, type Cue, heading, turnTo, walk} from './acts'
 import {loadFigures} from './figure'
 import {reflections} from './shine'
+import {sound, type Voices} from '../sound'
 import {Dust, Grit, Sparks} from './particles'
 import {resolveTap, squareToXZ, xzToSquare} from './pick'
 import {Debris} from './shatter'
@@ -60,6 +61,10 @@ export class Board3D implements BoardView {
   #fit = {dir: new THREE.Vector3(), dist: 20, mid: 0}
   /** Сколько ещё длится замедление после удара, секунды */
   #slowmo = 0
+  /** Старое движение доводится до конца мгновенно: его звуки уже не к месту */
+  #hush = false
+  /** До какого хода шах и конец партии уже прозвучали */
+  #heard = 0
   #selected: Square | null = null
   #shown: readonly string[] = []
   #raf = 0
@@ -128,6 +133,7 @@ export class Board3D implements BoardView {
 
     this.#sync()
     this.#shown = [...o.game.moves]
+    this.#heard = o.game.moves.length
     this.render()
     this.#input()
     this.#resize = new ResizeObserver(() => this.#layout())
@@ -327,12 +333,20 @@ export class Board3D implements BoardView {
 
   /** Новый ход пришёл во время движения: старое мгновенно доводим до конца. */
   #settle() {
+    this.#hush = true
     for (const t of [...this.#tweens]) {
       this.#tweens.delete(t)
       t.step(1)
       t.end?.()
     }
+    this.#hush = false
     this.#slowmo = 0 // доигранный удар не должен тормозить следующий ход
+  }
+
+  /** Звук из точки доски: x решает, слева он или справа */
+  #play(x: number, f: (v: Voices, pan: number) => void) {
+    const pan = (x / 4.5) * 0.6 * (this.o.me === 'w' ? 1 : -1)
+    if (!this.#hush) sound.play(v => f(v, pan))
   }
 
   #tween(time: number, step: (k: number) => void, end?: () => void) {
@@ -344,6 +358,11 @@ export class Board3D implements BoardView {
     let done = 0
     let last = -1
     let trail = 0
+    const hit = act.cues.find(c => c.cue === 'hit')?.at
+    let swung = false
+    let charged = false
+    if (act.grinds) this.#play(s.root.position.x, (v, pan) => v.grind(hit ?? act.time, pan))
+    else if (!victim && (s.type === 'b' || s.type === 'q')) this.#play(s.root.position.x, (v, pan) => v.fly(act.time, pan))
     const color = this.#sparkColor[s.color]
     const home = victim?.root.position.clone()
     const start = s.root.position
@@ -360,11 +379,19 @@ export class Board3D implements BoardView {
           yaw: victim.yaw + toEnemy * v.guard, pitch: 0, roll: v.sway, twist: 0, arm: GUARD[victim.type] * v.guard, lean: v.lean, glow: v.glow
         })
       }
+      if (act.swing && !swung && t >= act.swing[0]) {
+        swung = true
+        this.#play(p.x, (v, pan) => v.swing(s.type, pan))
+      }
       if (act.swing) this.#swing.draw(s.type, act.pose, Statue.place, t, act.swing[0], act.swing[1], this.#sparkColor[s.color])
       // Искры и пыль сыплются равномерно, сколько бы кадров ни было
       trail += Math.min(0.05, last < 0 ? 0 : t - last)
       last = t
       const from = act.sparks?.(t)
+      if (from && act.magic && hit && !charged) {
+        charged = true
+        this.#play(p.x, (v, pan) => v.charge(hit - t, s.color, pan))
+      }
       for (; trail > 0.012; trail -= 0.012) {
         if (from && act.magic) this.#spark(from[0], from[1], from[2], from[3], 0.9, color)
         else if ((from || act.grinds) && Math.random() < 0.22) this.#puff(p.x, p.z, 1, 0.6)
@@ -403,6 +430,7 @@ export class Board3D implements BoardView {
     if (this.#calm) {
       // Просили меньше движения: только короткий сдвиг, без боя
       this.#tween(0.12, k => s.root.position.set(way.from[0] + (x1 - way.from[0]) * k, 0, way.from[1] + (z1 - way.from[1]) * k), () => {
+        this.#play(x1, (v, pan) => (victim ? v.hit(s.type, victim.type, pan) : v.land(s.type, pan)))
         if (victim) this.#remove(victim)
         s.glow = 1
         finish()
@@ -412,10 +440,17 @@ export class Board3D implements BoardView {
     const heavy = s.type === 'r' || s.type === 'k' || s.type === 'n'
     this.#perform(s, act, (cue, x, z) => {
       if (cue === 'hit') {
+        if (victim) this.#play(x1, (v, pan) => v.hit(s.type, victim.type, pan))
         if (victim) this.#smash(victim, act.force ?? {x: 0, z: 0, up: 2}, s.color, !!act.magic)
         this.#plough = s
         return
       }
+      this.#play(x, (v, pan) => {
+        if (cue === 'slam') v.land(s.type, pan)
+        else if (s.type === 'n') v.leap(pan)
+        else if (act.magic) v.swing(s.type, pan) // слон выпустил огонь
+        else v.step(s.type, pan)
+      })
       this.#puff(x, z, cue === 'slam' ? (heavy ? 14 : 9) : 3, cue === 'slam' ? 1 : 0.6)
       this.#shake = Math.max(this.#shake, cue === 'slam' ? (heavy ? 1 : 0.7) : 0.3)
     }, finish, victim)
@@ -486,6 +521,7 @@ export class Board3D implements BoardView {
       this.#scene.add(s.root)
       this.#statues.set(m.to, s)
       this.#spark(s.root.position.x, 0.3, s.root.position.z, 60, 2.4, this.#sparkColor[m.color])
+      this.#play(s.root.position.x, (v, pan) => v.promote(pan))
       this.#tween(0.7, k => {
         s.root.scale.setScalar(SIZE * (0.2 + 0.8 * ease(k)))
         s.glow = 1 + 3 * (1 - k)
@@ -501,6 +537,7 @@ export class Board3D implements BoardView {
     const s = sq && this.#statues.get(sq)
     if (s) {
       this.#lift(s, 0.16, 2.2)
+      this.#play(s.root.position.x, (v, pan) => v.lift(pan))
       this.#puff(s.root.position.x, s.root.position.z, 14)
     }
   }
@@ -531,6 +568,12 @@ export class Board3D implements BoardView {
     }
     // Шах загорается, когда ход доигран, а не до удара
     const check = game.check && !this.#moving
+    if (!this.#moving && !this.#hush && this.#heard !== game.moves.length) {
+      this.#heard = game.moves.length
+      const how = !game.over ? null : !game.check ? 'draw' : game.turn === this.o.me ? 'lost' : 'won'
+      if (how) this.#play(0, v => v.end(how))
+      else if (game.check) this.#play(0, v => v.check())
+    }
     for (const [sq, s] of this.#statues) {
       s.danger = check && s.type === 'k' && s.color === game.turn ? 1 : 0
       if (s.danger) add(sq, 'check')

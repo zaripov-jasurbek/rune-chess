@@ -4,6 +4,7 @@ import {Board, type BoardOptions, type BoardView} from './board'
 import {Game, other, replay} from './game'
 import {makeHash, newSecret, parseHash} from './link'
 import {Net} from './net'
+import {sound} from './sound'
 import {load, recent, save, type Saved} from './store'
 
 const app = document.querySelector<HTMLElement>('#app')!
@@ -38,6 +39,7 @@ const leave = () => {
   void current?.net.close()
   current?.board?.dispose()
   current = null
+  sound.leave()
 }
 
 const describe = ({color, moves}: Saved) =>
@@ -98,7 +100,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   app.innerHTML = `
     <section class="game">
       <div id="top">
-        <header><button id="back" aria-label="В меню">‹ Меню</button><div id="link" role="status"></div></header>
+        <header><button id="back" aria-label="В меню">‹ Меню</button><div id="state"><div id="link" role="status"></div><button id="sound" aria-label="Звук"></button></div></header>
         <div id="turn" role="status"></div>
       </div>
       <div id="slot"><p id="loading">Открываю храм…</p></div>
@@ -144,6 +146,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     session.board = board
     $('#slot').replaceChildren(board.el)
     $('.game').classList.toggle('full', !!board.setInsets)
+    if (board.setInsets) sound.enter()
     if (import.meta.env.DEV) Object.assign(window, {board, game})
     // Доска занимает весь экран и держится между панелями интерфейса.
     const panels = new ResizeObserver(() => board.setInsets?.($('#top').offsetHeight, $('#bottom').offsetHeight))
@@ -190,6 +193,15 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   }
 
   $('#back').onclick = () => home()
+  const speaker = () => {
+    const b = $('#sound')
+    b.setAttribute('aria-pressed', String(sound.on))
+    b.title = sound.on ? 'Выключить звук' : 'Включить звук'
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="body" d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5z"/>${
+      sound.on ? '<path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.6 6.8a7.4 7.4 0 0 1 0 10.4"/>' : '<path d="m15.6 9.6 4.8 4.8m0-4.8-4.8 4.8"/>'}</svg>`
+  }
+  speaker()
+  $('#sound').onclick = () => { sound.toggle(); speaker() }
   $('#copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(invite())
@@ -223,5 +235,6 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   update()
 }
 
+sound.listen()
 window.addEventListener('hashchange', openLink)
 openLink()

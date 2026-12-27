@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Звуки</title>
+<style>body{background:#0c0d11;color:#ddd;font:16px sans-serif;padding:16px;max-width:760px;margin:auto}button{font:inherit;margin:4px;padding:10px 14px;background:#23262f;color:#eee;border:1px solid #444;border-radius:8px}table{border-collapse:collapse;margin-top:16px;font:13px monospace}td,th{padding:3px 10px;text-align:right;border-bottom:1px solid #333}td:first-child{text-align:left}</style>
+<h1>Звуки игры</h1><p id="b"></p><button id="m">Измерить</button><table id="t"></table>
+<script type="module">
+// Послушать каждый звук и измерить: пик, громкость, длина и доля того, что слышно в телефоне (выше 250 Гц)
+import {loadBank, Voices} from '/src/sound.ts'
+const bank = await loadBank()
+const all = {
+  'шаг пешки': v => v.step('p'), 'шаг короля': v => v.step('k'), 'встала пешка': v => v.land('p'), 'встал король': v => v.land('k'), 'встала башня': v => v.land('r'),
+  'башня едет': v => v.grind(1), 'парит': v => v.fly(1), 'конь прыгнул': v => v.leap(), 'замах': v => v.swing('k'), 'колдовство': v => v.charge(0.9, 'w'),
+  'король бьёт ферзя': v => v.hit('k', 'q'), 'пешка бьёт пешку': v => v.hit('p', 'p'), 'башня бьёт башню': v => v.hit('r', 'r'), 'слон бьёт коня': v => v.hit('b', 'n'),
+  'подняли фигуру': v => v.lift(), 'превращение': v => v.promote(), 'шах': v => v.check(), 'победа': v => v.end('won'), 'поражение': v => v.end('lost'), 'ничья': v => v.end('draw'),
+  'зал': v => v.hall()
+}
+// Целые сцены с тем же временем, что в игре: [когда, звук]
+const scenes = {
+  'Король рубит ферзя': [[0, v => v.lift()], [0.9, v => v.swing('k')], [1.08, v => v.hit('k', 'q')], [2.07, v => v.land('k')]],
+  'Ладья таранит ладью': [[0, v => v.grind(0.95)], [0.95, v => v.hit('r', 'r')], [1.72, v => v.land('r')]],
+  'Слон сжигает коня': [[0.28, v => v.charge(0.94, 'w')], [1.03, v => v.swing('b')], [1.23, v => v.hit('b', 'n')], [2.25, v => v.land('b')]],
+  'Ферзь крушит пешку': [[0.6, v => v.charge(0.94, 'b')], [1.55, v => v.hit('q', 'p')], [2.55, v => v.land('q')], [2.6, v => v.check()]],
+  'Конь падает на пешку': [[0.4, v => v.leap()], [0.87, v => v.swing('n')], [1.02, v => v.hit('n', 'p')], [1.4, v => v.land('n')]],
+  'Пешка идёт на две клетки': [[0.23, v => v.step('p')], [0.47, v => v.step('p')], [0.72, v => v.step('p')], [0.95, v => v.land('p')]]
+}
+let live, hall
+const voices = () => (live ??= (() => { const c = new AudioContext(); return new Voices(c, c.destination, bank) })())
+const row = document.createElement('p')
+row.innerHTML = '<b>Сцены целиком</b> (с гулом зала)<br>'
+for (const [name, cues] of Object.entries(scenes)) {
+  const b = document.createElement('button')
+  b.textContent = name
+  b.style.background = '#6b4a14'
+  b.onclick = () => { const v = voices(); hall ??= v.hall(); for (const [t, f] of cues) setTimeout(() => f(v), 300 + t * 1000) }
+  row.append(b)
+}
+document.querySelector('#b').before(row)
+for (const [name, f] of Object.entries(all)) {
+  const b = document.createElement('button')
+  b.textContent = name
+  b.onclick = () => {
+    voices()
+    if (name === 'зал') { if (hall) { hall.disconnect(); hall = null } else hall = f(live) } else f(live)
+  }
+  document.querySelector('#b').append(b)
+}
+window.render = async (f, time = 4) => { const c = new OfflineAudioContext(2, 44100 * time, 44100); f(new Voices(c, c.destination, bank)); return c.startRendering() }
+const db = v => +(20 * Math.log10(Math.max(v, 1e-6))).toFixed(1)
+window.measure = async () => {
+  const out = {}
+  for (const [name, f] of Object.entries(all)) {
+    const b = await render(f), l = b.getChannelData(0), r = b.getChannelData(1)
+    let peak = 0, loud = 0, end = 0, bad = 0, low = 0, all2 = 0, high2 = 0
+    const k = Math.exp(-2 * Math.PI * 250 / 44100), win = 2205
+    let e = 0
+    for (let i = 0; i < l.length; i++) {
+      const v = (l[i] + r[i]) / 2, a = Math.max(Math.abs(l[i]), Math.abs(r[i]))
+      if (!Number.isFinite(v)) bad++
+      peak = Math.max(peak, a)
+      if (a > 0.003) end = i
+      low = low * k + v * (1 - k)
+      all2 += v * v; high2 += (v - low) ** 2
+      e += v * v
+      if (i % win === win - 1) { loud = Math.max(loud, Math.sqrt(e / win)); e = 0 }
+    }
+    out[name] = {пик: db(peak), громкость: db(loud), длина: +(end / 44100).toFixed(2), в_телефоне: Math.round(100 * high2 / all2), брак: bad}
+  }
+  return out
+}
+document.querySelector('#m').onclick = async () => {
+  const o = await measure()
+  document.querySelector('#t').innerHTML = '<tr><th>звук</th><th>пик, дБ</th><th>громкость, дБ</th><th>длина, с</th><th>в телефоне, %</th></tr>' + Object.entries(o).map(([n, x]) => `<tr><td>${n}</td><td>${x.пик}</td><td>${x.громкость}</td><td>${x.длина}</td><td>${x.в_телефоне}</td></tr>`).join('')
+}
+</script>

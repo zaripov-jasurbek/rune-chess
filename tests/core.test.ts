@@ -4,6 +4,7 @@ import {Game, replay} from '../src/game'
 import {makeHash, newSecret, packMoves, parseHash, unpackMoves} from '../src/link'
 import {makeCipher} from '../src/relay'
 import {attack, turnTo, walk} from '../src/scene/acts'
+import index from '../src/sound.json'
 import {resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
 const MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4']
@@ -133,6 +134,20 @@ describe('сцены ходов', () => {
       expect(Math.hypot(p.x - at[0], p.z - at[1]) + p.y, type).toBeGreaterThan(0.5)
       expect(act.time).toBeLessThan(3.6)
       expect(act.cues.map(c => c.at)).toEqual(act.cues.map(c => c.at).sort((a, b) => a - b))
+    }
+  })
+})
+
+describe('звуки', () => {
+  it('куски в общей записи не заходят друг на друга и на метку', () => {
+    let end = index.mark + 0.2
+    for (const [name, takes] of Object.entries(index.sounds)) {
+      expect(takes.length, name).toBeGreaterThan(0)
+      for (const [start, length] of takes as [number, number][]) {
+        expect(start, name).toBeGreaterThan(end)
+        expect(length, name).toBeGreaterThan(0.2)
+        end = start + length
+      }
     }
   })
 })
