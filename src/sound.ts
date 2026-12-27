@@ -32,7 +32,7 @@ export class Voices {
   #last = new Map<Name, number>()
   #duck: GainNode
 
-  constructor(readonly ctx: BaseAudioContext, out: AudioNode, private bank: Bank) {
+  constructor(readonly ctx: BaseAudioContext, out: AudioNode, private bank: Bank, boost = 1) {
     // Предохранитель: несколько ударов разом не перегрузят динамик
     const press = ctx.createDynamicsCompressor()
     press.threshold.value = -7
@@ -41,11 +41,14 @@ export class Voices {
     press.attack.value = 0.003
     press.release.value = 0.2
     press.connect(out)
+    // boost поднимает тихое, а громкие удары держит предохранитель
     this.#dry = ctx.createGain()
+    this.#dry.gain.value = boost
     this.#dry.connect(press)
     this.#duck = ctx.createGain()
     this.#duck.connect(this.#dry)
     this.#wet = ctx.createGain()
+    this.#wet.gain.value = boost
     const hall = ctx.createConvolver()
     hall.buffer = this.#echo(2.6)
     this.#wet.connect(hall).connect(press)
@@ -177,6 +180,9 @@ export class Voices {
 }
 
 const KEY = 'rune-chess-sound'
+/** Динамик телефона слабый и почти не играет низ: тихие ходы и гул поднимаем на 9 дБ */
+const PHONE = 2.8
+const phone = () => matchMedia('(pointer: coarse)').matches
 
 /** Звук игры. До первого касания браузер его не разрешает, поэтому всё создаётся по касанию. */
 class Sound {
@@ -187,6 +193,7 @@ class Sound {
   #bank: Bank | null = null
   #loading = false
   #inside = false
+  #sleep = 0
   on = true
 
   constructor() {
@@ -209,12 +216,12 @@ class Sound {
     if (!this.on || document.hidden) return
     if (!this.#ctx) {
       try {
-        // iPhone: слушаемся кнопки «без звука» и не прерываем музыку игрока
+        // iPhone: иначе режим «без звука» глушит всю игру. Выключить звук можно кнопкой в партии
         const session = (navigator as {audioSession?: {type: string}}).audioSession
-        if (session) session.type = 'ambient'
+        if (session) session.type = 'playback'
         this.#ctx = new AudioContext()
         this.#master = this.#ctx.createGain()
-        this.#master.gain.value = 0.9
+        this.#master.gain.value = phone() ? 0.75 : 0.9 // запас, чтобы усиленные удары не хрипели
         this.#master.connect(this.#ctx.destination)
         this.#ready()
       } catch (e) {
@@ -240,13 +247,14 @@ class Sound {
   /** Есть и записи, и разрешение на звук */
   #ready() {
     if (this.#voices || !this.#ctx || !this.#master || !this.#bank) return
-    this.#voices = new Voices(this.#ctx, this.#master, this.#bank)
+    this.#voices = new Voices(this.#ctx, this.#master, this.#bank, phone() ? PHONE : 1)
     this.#ambience()
   }
 
   /** Гул слышен только за доской */
   enter() {
     this.#inside = true
+    clearTimeout(this.#sleep)
     if (this.on && !document.hidden) void this.#ctx?.resume().catch(() => {})
     this.#load()
     this.#ambience()
@@ -254,8 +262,10 @@ class Sound {
   leave() {
     this.#inside = false
     this.#ambience()
-    // В меню тихо: гул погас, и звук засыпает, чтобы не тратить батарею
-    setTimeout(() => { if (!this.#inside) void this.#ctx?.suspend().catch(() => {}) }, 1500)
+    // В меню тихо, и звук засыпает, чтобы не тратить батарею. Не сразу: пока грузится зал, касаний нет,
+    // а разбудить звук без касания телефон может не дать
+    clearTimeout(this.#sleep)
+    this.#sleep = window.setTimeout(() => { if (!this.#inside) void this.#ctx?.suspend().catch(() => {}) }, 30_000)
   }
   #ambience() {
     if (!this.#voices || !this.#ctx) return
