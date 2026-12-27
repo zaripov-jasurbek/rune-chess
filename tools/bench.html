@@ -11,9 +11,10 @@ let seed = 7
 Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647 // снимки должны повторяться
 const {Board3D} = await import('/src/scene/board3d.ts')
 const {Game} = await import('/src/game.ts')
-let frame, now = 1000
-window.requestAnimationFrame = f => { frame = f; return 1 }
-const tick = (ms = 34) => { now += ms; const f = frame; f(now) }
+// Очередь, а не одно место: кадр просит не только игра, но и расширения браузера
+let queue = [], now = 1000
+window.requestAnimationFrame = f => queue.push(f)
+const tick = (ms = 34) => { now += ms; const all = queue; queue = []; for (const f of all) f(now) }
 const board = await Board3D.open({game: new Game((q.get('moves') ?? 'e2e4,e7e5,g1f3,b8c6').split(',')), me: q.get('me') ?? 'w', canMove: () => true, onMove() {}})
 const big = +(q.get('big') ?? 1) // &big=3: больше пикселей, видно цену шейдеров
 board.el.style.cssText = `width:${(780 * big) / devicePixelRatio}px;height:${(1688 * big) / devicePixelRatio}px`

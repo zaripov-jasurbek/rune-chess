@@ -1,5 +1,5 @@
 import type {Color} from 'chess.js'
-import {pieceSvg} from './pieces'
+import {figure} from './promo'
 
 export type Ending = {
   how: 'won' | 'lost' | 'draw'
@@ -28,12 +28,12 @@ export const showEnd = (parent: HTMLElement, o: Ending) => {
   el.setAttribute('aria-describedby', 'end-reason')
   el.innerHTML = `
     <div class="card">
-      <div class="crest">${ring}<span class="piece ${o.me}">${pieceSvg('k')}</span></div>
+      <div class="crest">${ring}${figure('k', o.me)}</div>
       <h2 id="end-title">${TITLE[o.how]}</h2>
       <p id="end-reason">${o.reason}</p>
       <p class="hint" role="status"></p>
-      <button class="primary again">Реванш</button>
-      <div class="more"><button class="look">Посмотреть доску</button><button class="exit">В меню</button></div>
+      <button class="slab ${o.me} again"><i class="stone"></i><i class="frame"></i><span>Реванш</span></button>
+      <div class="more"><button class="look">К доске</button><button class="exit">В меню</button></div>
     </div>`
   const $ = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!
   const close = () => {
@@ -70,7 +70,7 @@ export const showEnd = (parent: HTMLElement, o: Ending) => {
     /** Друг уже нажал «Реванш» */
     invited() {
       el.classList.add('invited')
-      $('.again').textContent = 'Принять реванш'
+      $('.again span').textContent = 'Принять реванш'
     }
   }
 }

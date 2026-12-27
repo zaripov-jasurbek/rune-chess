@@ -5,6 +5,7 @@
 - `src/game.ts`: правила и сверка партий
 - `src/link.ts`: ссылка-приглашение и ход ссылкой
 - `src/net.ts`: связь: WebRTC (Trystero), запасной канал через реле
+- `src/home.ts`: главный экран, кадры зала в `src/menu/` сняты в `/tools/poster.html`
 - `src/end.ts`: экран конца партии и реванш
 - `src/relay.ts`: зашифрованный запасной канал через публичные реле Nostr
 - `src/scene/`: 3D-сцена (Three.js): `table.ts` доска, `hall.ts` зал вокруг, `statues.ts` фигуры, `acts.ts` бои

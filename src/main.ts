@@ -3,6 +3,7 @@ import QRCode from 'qrcode'
 import {Board, type BoardOptions, type BoardView} from './board'
 import {type EndScreen, showEnd} from './end'
 import {Game, other, replay} from './game'
+import {homeHtml, lightHome, type Recent} from './home'
 import {makeHash, newSecret, nextSecret, parseHash} from './link'
 import {Net} from './net'
 import {sound} from './sound'
@@ -43,24 +44,19 @@ const leave = () => {
   sound.leave()
 }
 
-const describe = ({color, moves}: Saved) =>
-  `${color === 'w' ? 'Белые' : 'Чёрные'}. ` +
-  (new Game(moves).result() ?? (moves.length ? `Ход ${Math.floor(moves.length / 2) + 1}` : 'Ещё не начата'))
+const describe = ({color, moves}: Saved): Recent => ({
+  color, status: new Game(moves).result() ?? (moves.length ? `Ход ${Math.floor(moves.length / 2) + 1}` : 'Ещё не начата')
+})
 
 function home(note = '') {
   leave()
   history.replaceState(null, '', page)
-  const games = recent().slice(0, 3)
-  app.innerHTML = `
-    <section class="home">
-      <h1>Рунные шахматы</h1>
-      <p>Создай игру и отправь ссылку другу. Регистрация не нужна.</p>
-      ${note ? `<p class="warn" role="alert">${note}</p>` : ''}
-      <button class="primary" data-color="w">Создать, играю белыми</button>
-      <button data-color="b">Создать, играю чёрными</button>
-      ${games.length ? '<h2>Недавние партии</h2>' : ''}
-      ${games.map((g, i) => `<button data-game="${i}">${describe(g)}</button>`).join('')}
-    </section>`
+  // Нетронутую партию показываем одну, последнюю: остальные это случайные нажатия, они вытесняли бы настоящие
+  const games = recent().filter((g, i, all) => g.moves.length || i === all.findIndex(x => !x.moves.length)).slice(0, 3)
+  app.innerHTML = homeHtml(games.map(describe), note)
+  lightHome(app)
+  // Пока игрок смотрит на меню, тихо готовим зал: партия откроется быстрее
+  if (!flat) setTimeout(() => void import('./scene/board3d').catch(() => {}), 1200)
   app.querySelectorAll<HTMLButtonElement>('[data-color]').forEach(b => {
     b.onclick = () => {
       const secret = newSecret()
@@ -101,7 +97,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   app.innerHTML = `
     <section class="game">
       <div id="top">
-        <header><button id="back" aria-label="В меню">‹ Меню</button><div id="state"><div id="link" role="status"></div><button id="sound" aria-label="Звук"></button></div></header>
+        <header><button id="back" aria-label="В меню">Меню</button><div id="state"><div id="link" role="status"></div><button id="sound" aria-label="Звук"></button></div></header>
         <div id="turn" role="status"></div>
       </div>
       <div id="slot"><p id="loading">Открываю храм…</p></div>

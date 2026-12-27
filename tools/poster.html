@@ -1,0 +1,162 @@
+<!doctype html><meta charset="utf-8"><title>Кадры для меню</title><body style="background:#111;color:#ccc;font:16px sans-serif">Снимаю…
+<script type="module">
+// Снимает кадры зала для главного экрана: скачай оба файла и положи в src/menu
+// Портал и стражи подняты над доской: в игре камера смотрит сверху, а здесь почти с уровня доски
+let scene, renderer
+window.__THREE_DEVTOOLS__ = new EventTarget()
+__THREE_DEVTOOLS__.addEventListener('observe', e => { if (e.detail.isScene) scene ??= e.detail; else renderer = e.detail })
+const {Board3D} = await import('/src/scene/board3d.ts')
+const {Game} = await import('/src/game.ts')
+let queue = [], now = 1000
+window.requestAnimationFrame = f => queue.push(f)
+const tick = () => { now += 34; const all = queue; queue = []; for (const f of all) f(now) }
+const board = await Board3D.open({game: new Game(['e2e4', 'e7e5']), me: 'w', canMove: () => false, onMove() {}})
+board.el.style.cssText = 'position:absolute;visibility:hidden'
+document.body.append(board.el)
+await new Promise(r => setTimeout(r, 2500))
+const by = name => { const r = []; scene.traverse(o => { if (o.name === name) r.push(o) }); return r }
+const gate = by('портал')[0]
+gate.position.set(0, 4, -13); gate.rotation.set(0, 0, 0); gate.scale.setScalar(2.15)
+by('стражи').forEach((g, i) => { g.position.set(i ? 3.9 : -3.9, -0.6, -9.5); g.scale.setScalar(4.2) })
+by('лучи').forEach((r, i) => { r.position.set(i ? 3.9 : -3.9, 6.4, -9.5); r.scale.set(1.3, 1.5, 1.3); r.material.uniforms.uColor.value.setRGB(0.028, 0.045, 0.08) })
+for (const o of [...by('ступени'), ...by('острова')]) o.visible = false
+let view
+scene.onBeforeRender = (r, s, c) => {
+  if (!c.isPerspectiveCamera) return
+  const [x, y, z, tx, ty, tz, fov] = view
+  c.clearViewOffset(); c.fov = fov; c.position.set(x, y, z); c.lookAt(tx, ty, tz); c.updateProjectionMatrix(); c.updateMatrixWorld(true)
+}
+for (const [name, w, h, v] of [['hall-tall', 1080, 2160, [0, 2, 9.2, 0, -0.9, -8, 68]], ['hall-wide', 1920, 1080, [-0.6, 2.3, 10.4, -4.9, 0.6, -8, 46]]]) {
+  view = v
+  board.el.style.width = w / devicePixelRatio + 'px'; board.el.style.height = h / devicePixelRatio + 'px'
+  board.setInsets(Math.random(), 0)
+  for (let i = 0; i < 6; i++) tick()
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  c.getContext('2d').drawImage(renderer.domElement, 0, 0, w, h)
+  const a = document.createElement('a')
+  a.download = name + '.webp'; a.href = URL.createObjectURL(await new Promise(r => c.toBlob(r, 'image/webp', 0.8)))
+  a.innerHTML = `<br>${name}.webp<br><img src="${a.href}" height="600">`
+  document.body.append(a)
+}
+
+// ---- мрамор для кнопок: куски пустых клеток сверху ----
+const give = async (name, c, quality = 0.8) => {
+  const blob = await new Promise(r => c.toBlob(r, 'image/webp', quality))
+  ;(window.files ??= {})[name + '.webp'] = blob
+  const a = document.createElement('a')
+  a.download = name + '.webp'; a.href = URL.createObjectURL(blob)
+  a.innerHTML = `<br>${name}.webp ${Math.round(blob.size / 1024)} КБ<br><img src="${a.href}" height="300" style="background:#456">`
+  document.body.append(a)
+}
+board.el.style.width = 1200 / devicePixelRatio + 'px'; board.el.style.height = 1200 / devicePixelRatio + 'px'
+board.setInsets(Math.random(), 0)
+for (const o of [...by('фигуры'), ...by('лучи')]) o.visible = false
+scene.traverse(o => { if (o.isPoints || o.isSprite) o.visible = false })
+// Клетки светлая c4 и тёмная d4: камера прямо над серединой, клетка занимает почти весь кадр
+for (const [name, x, z] of [['marble-w', 0.5, 0.5], ['marble-b', -0.5, 0.5]]) {
+  view = [x, 8, z + 0.001, x, 0, z, 6.2]
+  for (let i = 0; i < 4; i++) tick()
+  const c = document.createElement('canvas')
+  c.width = c.height = 360
+  c.getContext('2d').drawImage(renderer.domElement, 60, 60, 1080, 1080, 0, 0, 360, 360)
+  await give(name, c, 0.75)
+}
+
+// ---- короли по пояс на прозрачном фоне ----
+const THREE = await import('three')
+const {loadFigure} = await import('/src/scene/figure.ts')
+const {reflections} = await import('/src/scene/shine.ts')
+const {StatueFactory} = await import('/src/scene/statues.ts')
+const r = new THREE.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true})
+r.setPixelRatio(1); r.setSize(960, 1200)
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25
+r.shadowMap.enabled = true
+const make = new StatueFactory(new Map([['k', await loadFigure('k')]]), reflections(r).texture)
+for (const color of ['w', 'b']) {
+  const set = new THREE.Scene()
+  const s = make.make('k', color)
+  s.root.scale.setScalar(1); s.root.rotation.y = Math.PI - 0.32; s.update(0)
+  const warm = color === 'w'
+  const key = new THREE.DirectionalLight(warm ? 0xffe2b4 : 0xcfe0ff, 3.6); key.position.set(-2.2, 3.4, 3); key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048); key.shadow.normalBias = 0.006; Object.assign(key.shadow.camera, {left: -1.2, right: 1.2, top: 2, bottom: -1, near: 1, far: 9})
+  const rim = new THREE.DirectionalLight(warm ? 0xff9a3c : 0x4aa0ff, 5); rim.position.set(2.6, 1.6, -2)
+  const fill = new THREE.DirectionalLight(0xffffff, 0.7); fill.position.set(2, 0.6, 3)
+  set.add(s.root, key, rim, fill, new THREE.HemisphereLight(0x9fb4e0, 0x2a2018, 1.1))
+  const cam = new THREE.PerspectiveCamera(17, 960 / 1200, 0.1, 30)
+  cam.position.set(0, 1.35, 4.3); cam.lookAt(0, 1.06, 0)
+  r.render(set, cam); r.render(set, cam)
+  const c = document.createElement('canvas')
+  c.width = 384; c.height = 480
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'
+  g.drawImage(r.domElement, 0, 0, 384, 480)
+  await give('king-' + color, c, 0.86)
+}
+
+// ---- фигуры целиком: выбор при превращении пешки и король на экране итога ----
+const KINDS = ['q', 'r', 'b', 'n', 'k']
+const full = new StatueFactory(new Map(await Promise.all(KINDS.map(async t => [t, await loadFigure(t)]))), reflections(r).texture)
+r.setSize(840, 1200)
+for (const type of KINDS) for (const color of ['w', 'b']) {
+  const set = new THREE.Scene()
+  const s = full.make(type, color)
+  s.root.scale.setScalar(1); s.root.rotation.y = Math.PI - (type === 'n' ? 0.95 : 0.35); s.update(0)
+  const warm = color === 'w'
+  const key = new THREE.DirectionalLight(warm ? 0xffe2b4 : 0xcfe0ff, 3.6); key.position.set(-2.2, 3.4, 3); key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048); key.shadow.normalBias = 0.006; Object.assign(key.shadow.camera, {left: -1.2, right: 1.2, top: 2, bottom: -1, near: 1, far: 9})
+  const rim = new THREE.DirectionalLight(warm ? 0xff9a3c : 0x4aa0ff, 5); rim.position.set(2.6, 1.6, -2)
+  const fill = new THREE.DirectionalLight(0xffffff, 0.8); fill.position.set(2, 0.6, 3)
+  set.add(s.root, key, rim, fill, new THREE.HemisphereLight(0x9fb4e0, 0x2a2018, 1.2))
+  const tall = full.shape(type).height
+  const cam = new THREE.PerspectiveCamera(14, 0.7, 0.1, 40), span = Math.max(tall + 0.16, 1.12)
+  const far = span / 2 / Math.tan(7 * Math.PI / 180)
+  cam.position.set(0, tall / 2 + far * 0.22, far); cam.lookAt(0, tall / 2 - 0.03, 0)
+  r.render(set, cam); r.render(set, cam)
+  const c = document.createElement('canvas')
+  c.width = 252; c.height = 360
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'
+  g.drawImage(r.domElement, 0, 0, 252, 360)
+  await give(`fig-${type}-${color}`, c, 0.86)
+}
+
+// ---- рамки кнопок: литой валик, тонкий кант внутри и розетки с камнями по углам, как на доске ----
+const round = (w, h, q, Path = THREE.Shape) => {
+  const p = new Path(), [x, y] = [-w / 2, -h / 2]
+  p.moveTo(x + q, y); p.lineTo(x + w - q, y); p.absarc(x + w - q, y + q, q, -Math.PI / 2, 0); p.lineTo(x + w, y + h - q); p.absarc(x + w - q, y + h - q, q, 0, Math.PI / 2)
+  p.lineTo(x + q, y + h); p.absarc(x + q, y + h - q, q, Math.PI / 2, Math.PI); p.lineTo(x, y + q); p.absarc(x + q, y + q, q, Math.PI, Math.PI * 1.5)
+  return p
+}
+const hoop = (w, h, q, thick, tall, bevel) => {
+  const s = round(w - bevel * 2, h - bevel * 2, q - bevel)
+  s.holes.push(round(w - thick * 2 + bevel * 2, h - thick * 2 + bevel * 2, Math.max(1, q - thick + bevel), THREE.Path))
+  return new THREE.ExtrudeGeometry(s, {depth: tall, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 8, curveSegments: 24})
+}
+const [FW, FH] = [240, 160]
+r.setSize(FW * 4, FH * 4)
+r.toneMappingExposure = 1.15
+for (const [name, metal, gem, thick] of [['frame-w', 0xffc65e, 0xff9a2e, 8], ['frame-b', 0xdfe9ff, 0x3aa0ff, 8], ['frame-row', 0xd9a550, 0, 6]]) {
+  const set = new THREE.Scene()
+  const gold = new THREE.MeshStandardMaterial({color: metal, metalness: 1, roughness: 0.3, envMap: reflections(r).texture, envMapIntensity: 1.25})
+  const add = (g, m = gold, x = 0, y = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, 0); o.castShadow = o.receiveShadow = true; set.add(o); return o }
+  add(hoop(FW - 6, FH - 6, 17, thick, 1.5, thick / 2 - 0.4))
+  add(hoop(FW - 6 - thick * 2 - 6, FH - 6 - thick * 2 - 6, 10, 2, 0.4, 0.8))
+  if (gem) {
+    const rose = new THREE.LatheGeometry([[11, 0], [11, 2.5], [9.6, 4.6], [8, 3.8], [7, 5.4], [5.6, 6]].map(([x, y]) => new THREE.Vector2(x, y)), 48).rotateX(Math.PI / 2)
+    const cut = new THREE.OctahedronGeometry(5.8, 1)
+    const light = new THREE.MeshStandardMaterial({color: 0x111111, emissive: gem, emissiveIntensity: 1.35, roughness: 0.2, flatShading: true, envMap: gold.envMap, envMapIntensity: 0.6})
+    for (const x of [-1, 1]) for (const y of [-1, 1]) { add(rose, gold, x * (FW / 2 - 12), y * (FH / 2 - 12)).position.z = 5; add(cut, light, x * (FW / 2 - 12), y * (FH / 2 - 12)).position.z = 10 }
+  }
+  const key = new THREE.DirectionalLight(0xffffff, 3); key.position.set(-60, 120, 130); key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, {left: -130, right: 130, top: 90, bottom: -90, near: 1, far: 400}); key.shadow.normalBias = 0.3
+  set.add(key, new THREE.HemisphereLight(0xffffff, 0x302418, 0.8))
+  // Чуть наклоняем взгляд: сверху валик светлее, снизу темнее, и рамка читается объёмной
+  const cam = new THREE.OrthographicCamera(-FW / 2, FW / 2, FH / 2, -FH / 2, 1, 400); cam.position.set(0, 0, 200)
+  r.render(set, cam); r.render(set, cam)
+  const c = document.createElement('canvas')
+  c.width = FW * 3; c.height = FH * 3
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'
+  g.drawImage(r.domElement, 0, 0, c.width, c.height)
+  await give(name, c, 0.9)
+}
+document.title = 'готово'
+</script>

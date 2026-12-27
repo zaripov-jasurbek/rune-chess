@@ -15,9 +15,9 @@ const zoom = Number(q.get('zoom') ?? 1)
 const [dx, dy] = (q.get('at') ?? '0,0').split(',').map(Number)
 
 // Время идёт только по нашей команде
-let frame, now = 1000
-window.requestAnimationFrame = f => { frame = f; return 1 }
-const tick = ms => { now += ms; const f = frame; f(now) }
+let queue = [], now = 1000
+window.requestAnimationFrame = f => queue.push(f)
+const tick = ms => { now += ms; const all = queue; queue = []; for (const f of all) f(now) }
 
 const game = new Game(moves)
 const board = await Board3D.open({game, me: q.get('me') ?? 'w', canMove: () => true, onMove() {}})

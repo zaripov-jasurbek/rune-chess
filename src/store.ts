@@ -25,7 +25,7 @@ export const save = (g: Omit<Saved, 'at'>) => {
 
 const KEEP = 20
 
-/** Последние партии, новые сверху. Самые старые удаляем, чтобы память не росла. */
+/** Последние партии, новые сверху. Лишние удаляем, чтобы память не росла: сначала нетронутые, потом самые старые. */
 export const recent = (): Saved[] => {
   try {
     const all = Object.keys(localStorage)
@@ -33,8 +33,9 @@ export const recent = (): Saved[] => {
       .map(k => load(k.slice(PREFIX.length)))
       .filter(g => g !== null)
       .sort((a, b) => b.at - a.at)
-    for (const g of all.slice(KEEP)) localStorage.removeItem(PREFIX + g.secret)
-    return all.slice(0, KEEP)
+    const extra = new Set([...all.filter(g => g.moves.length), ...all.filter(g => !g.moves.length)].slice(KEEP))
+    for (const g of extra) localStorage.removeItem(PREFIX + g.secret)
+    return all.filter(g => !extra.has(g))
   } catch {
     return []
   }
