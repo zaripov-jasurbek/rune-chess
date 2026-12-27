@@ -23,6 +23,10 @@ const crush = (k, seed) => [
 ]
 const S3 = ['stones_01', 'stones_02', 'stones_03'].map(n => all.find(f => f.endsWith('sfx100v2_' + n + '.ogg')))
 const three = f => [0, 1, 2].map(f), two = f => [0, 1].map(f)
+const exact = n => all.find(f => f.endsWith('/' + n + '.ogg')) // в разных наборах есть одинаковые короткие имена
+const HOOF = {knock: exact('sfx100v2_hit_02'), body: exact('bfh1_wood_hit_03'), jingle: exact('bfh1_metal_falling_05')}
+/** Удар каменного копыта: сухой стук, тело и щелчок о плиту */
+const hoof = (d, g, r) => [[HOOF.knock, {from: 0.024, rate: 0.8 * r, g, d}], [HOOF.body, {rate: 0.72 * r, g: g - 2, d}], ['rock_hit_01', {rate: 0.52 * r, g: g - 7, d, lp: 6500}]]
 // имя: [громкость, дБ; варианты; хвост, с]
 export const recipes = {
   stepLight: [-25, three(i => [[S3[i], {rate: 0.5, g: -7, lp: 3800, dur: 0.4}], ['hit_08', {rate: 0.82 + i * 0.07, g: 0, lp: 3500}], ['rock_hit_01', {rate: 0.42 + i * 0.05, g: -7}]])],
@@ -32,7 +36,11 @@ export const recipes = {
   landHeavy: [-15, two(i => [['hit_02', {from: 0.05, rate: 0.72, g: 0, lp: 700}], ['hit_07', {from: 0.06, rate: 0.62 + i * 0.05, g: -2}], ['item_stone_01', {from: 0.24, rate: 0.55, g: 2}], ['bang_03', {from: 0.068, rate: 0.6, g: -8, lp: 300}], ['rock_falling_01', {rate: 0.5, g: -13, d: 0.09, lp: 3500}], [S3[i], {rate: 0.4, g: -12, d: 0.03, lp: 4000}]])],
   grind: [-20, [[['scrape-1', {rate: 0.5, g: 0}], ['scrape-2', {rate: 0.55, g: -1, d: 0.9}], ['scrape-1', {rate: 0.62, g: -2, d: 2.0, from: 0.1}], ['scrape-7', {rate: 0.4, g: -13, hp: 700, lp: 4500}], ['rock_falling_03', {rate: 0.42, g: -10, d: 0.3, lp: 3500}], ['rock_falling_01', {rate: 0.45, g: -10, d: 1.5, lp: 3000}]]], 3.2],
   fly: [-27, two(i => [['air_01', {rate: 0.42 + i * 0.06, g: 0, lp: 2600, from: 0.1}], ['spell_fire_06', {rate: 0.4, g: 2, lp: 900}], ['air_02', {rate: 0.4, g: -4, d: 0.4, lp: 2000}]]), 1.9],
-  leap: [-22, two(i => [['air_02', {rate: 0.46 + i * 0.08, g: 0, lp: 3500}], ['hit_08', {rate: 0.7, g: -7, lp: 2500}], [S3[i], {rate: 0.5, g: -10, lp: 4000}]])],
+// Конь: толчок задними копытами, звяканье сбруи и низкий гул воздуха, потом две пары копыт о плиту
+  leap: [-18, three(i => [...hoof(0, 0, 1 - i * 0.05), ...hoof(0.07 + i * 0.012, -2, 1.08 - i * 0.04), ['hit_06', {rate: 0.62 + i * 0.04, g: -3, lp: 1800}], ['scrape-1', {from: 0.3 + i * 0.1, dur: 0.14, rate: 0.6, g: -9, lp: 2200}],
+    [S3[i], {rate: 0.48, g: -15, d: 0.04, lp: 4000}], ['spell_fire_07', {rate: 0.46, g: -3, d: 0.06, lp: 900}], ['chain_03', {rate: 0.42 + i * 0.03, g: -17, d: 0.10, lp: 5200}], [HOOF.jingle, {rate: 0.5, g: -21, d: 0.30, lp: 5000}]]), 0.95],
+  landHoof: [-15.5, three(i => [...hoof(0, 0, 1 - i * 0.04), ...hoof(0.045 + i * 0.01, -2, 1.07), ...hoof(0.135, -1, 0.9 + i * 0.03), ...hoof(0.18 + i * 0.015, -3, 1.02), ['hit_06', {rate: 0.6 + i * 0.05, g: 1, d: 0.01}], ['hit_07', {from: 0.06, rate: 0.74, g: -3, lp: 1000}],
+    ['bang_03', {from: 0.068, rate: 0.62, g: -9, lp: 280}], [S3[i], {rate: 0.46, g: -11, d: 0.05, lp: 4500}], ['rock_falling_05', {rate: 0.55, g: -13, d: 0.14, lp: 4500}], ['chain_02', {rate: 0.44, g: -16, d: 0.05, lp: 5000}]]), 1.3],
   swingLight: [-20, two(i => [['air_03', {rate: 0.72 - i * 0.1, g: 0, lp: 7000}], [['blade_01', 'blade_03'][i], {rate: 0.62, g: -13, lp: 6500}]])],
   swingHeavy: [-18, two(i => [['air_03', {rate: 0.44 + i * 0.05, g: 0, lp: 5500}], ['air_02', {rate: 0.75, g: -4, lp: 4500, dur: 0.45}], ['blade_02', {rate: 0.5, g: -14, lp: 5500}]])],
   metalLight: [-19, two(i => [[W([SK, SN][i]), {from: [1.029, 0.974][i], dur: 0.62, rate: 0.8, g: 0, lp: 8500}], [W(HB), {from: [2.61, 3.254][i], dur: 0.3, rate: 0.8, g: -3, lp: 6000}]])],

@@ -1,7 +1,7 @@
 import {Chess} from 'chess.js'
 import {describe, expect, it} from 'vitest'
 import {Game, replay} from '../src/game'
-import {makeHash, newSecret, packMoves, parseHash, unpackMoves} from '../src/link'
+import {makeHash, newSecret, nextSecret, packMoves, parseHash, unpackMoves} from '../src/link'
 import {makeCipher} from '../src/relay'
 import {attack, turnTo, walk} from '../src/scene/acts'
 import index from '../src/sound.json'
@@ -135,6 +135,25 @@ describe('сцены ходов', () => {
       expect(act.time).toBeLessThan(3.6)
       expect(act.cues.map(c => c.at)).toEqual(act.cues.map(c => c.at).sort((a, b) => a - b))
     }
+  })
+})
+
+describe('конец партии', () => {
+  const play = (s: string) => new Game(s.split(' '))
+  it('называет победителя и причину', () => {
+    expect(new Game(MATE).ending()).toEqual({winner: 'b', reason: 'Мат на 2-м ходу'})
+    expect(play('e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7').ending()).toEqual({winner: 'w', reason: 'Мат на 4-м ходу'})
+    expect(play('g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8').ending()).toEqual({winner: null, reason: 'Позиция повторилась три раза'})
+    expect(play('e2e3 a7a5 d1h5 a8a6 h5a5 h7h5 h2h4 a6h6 a5c7 f7f6 c7d7 e8f7 d7b7 d8d3 b7b8 d3h7 b8c8 f7g6 c8e6').ending()?.winner).toBeNull()
+    expect(play('e2e4 f7f6 d1h5').ending()).toBeNull()
+  })
+  it('реванш у обоих ведёт в одну новую партию', async () => {
+    const secret = newSecret()
+    const next = await nextSecret(secret)
+    expect(await nextSecret(secret)).toBe(next)
+    expect(next).not.toBe(secret)
+    expect(await nextSecret(next)).not.toBe(secret)
+    expect(parseHash(makeHash({secret: next, color: 'b', moves: []}))?.secret).toBe(next)
   })
 })
 

@@ -12,6 +12,8 @@ export type BoardOptions = {
   me: Color
   canMove: () => boolean
   onMove: (uci: string) => void
+  /** Партия окончена и последний ход доигран. Может прийти не один раз */
+  onEnd?: () => void
 }
 
 /** Общий вид доски: 3D-храм или плоский запасной вариант. */
@@ -90,6 +92,7 @@ export class Board implements BoardView {
       b.classList.toggle('last', !!last && (last.slice(0, 2) === sq || last.slice(2, 4) === sq))
       b.classList.toggle('check', this.o.game.check && p?.type === 'k' && p.color === this.o.game.turn)
     }
+    if (this.o.game.over) this.o.onEnd?.()
   }
 
   dispose() {}

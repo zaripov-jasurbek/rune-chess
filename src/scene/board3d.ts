@@ -574,6 +574,7 @@ export class Board3D implements BoardView {
       if (how) this.#play(0, v => v.end(how))
       else if (game.check) this.#play(0, v => v.check())
     }
+    if (!this.#moving && !this.#hush && game.over) this.o.onEnd?.()
     for (const [sq, s] of this.#statues) {
       s.danger = check && s.type === 'k' && s.color === game.turn ? 1 : 0
       if (s.danger) add(sq, 'check')

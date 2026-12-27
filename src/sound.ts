@@ -9,7 +9,7 @@ export const loadBank = async (): Promise<Bank> => {
   // Разбирать файлы можно и до первого касания, для этого живой звук не нужен
   const reader = new OfflineAudioContext(1, 1, 44100)
   const [sounds, hall] = await Promise.all(['bank', 'hall'].map(async name => {
-    const r = await fetch(`${import.meta.env.BASE_URL}sounds/${name}.aac?v=2`)
+    const r = await fetch(`${import.meta.env.BASE_URL}sounds/${name}.aac?v=3`)
     if (!r.ok) throw new Error(`Звук ${name}: ${r.status}`)
     return reader.decodeAudioData(await r.arrayBuffer())
   })) as [AudioBuffer, AudioBuffer]
@@ -106,7 +106,7 @@ export class Voices {
     this.#play(type === 'p' ? 'stepLight' : 'stepHeavy', {pan})
   }
   land(type: PieceSymbol, pan = 0) {
-    this.#play(type === 'p' ? 'landLight' : type === 'k' || type === 'r' ? 'landHeavy' : 'landMid', {pan})
+    this.#play(type === 'p' ? 'landLight' : type === 'n' ? 'landHoof' : type === 'k' || type === 'r' ? 'landHeavy' : 'landMid', {pan})
   }
   /** Башню тащат по плитам */
   grind(time: number, pan = 0) {
@@ -116,9 +116,9 @@ export class Voices {
   fly(time: number, pan = 0) {
     this.#play('fly', {pan, time: time + 0.15, rise: 0.15, fall: 0.35})
   }
-  /** Конь взвивается */
+  /** Конь отталкивается копытами и летит, приземление отдельно */
   leap(pan = 0) {
-    this.#play('leap', {pan, time: 0.9, fall: 0.4})
+    this.#play('leap', {pan})
   }
 
   // ---------- бой ----------

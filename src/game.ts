@@ -84,6 +84,18 @@ export class Game {
     return 'updated'
   }
 
+  /** Чем кончилась партия: кто победил (null это ничья) и почему */
+  ending(): {winner: Color | null; reason: string} | null {
+    const c = this.#chess
+    if (c.isCheckmate()) return {winner: other(c.turn()), reason: `Мат на ${Math.ceil(this.#moves.length / 2)}-м ходу`}
+    if (!c.isGameOver()) return null
+    const reason = c.isStalemate() ? 'Пат: ходить нечем, но шаха нет'
+      : c.isInsufficientMaterial() ? 'Не хватает фигур для мата'
+      : c.isThreefoldRepetition() ? 'Позиция повторилась три раза'
+      : '50 ходов без взятий и ходов пешками'
+    return {winner: null, reason}
+  }
+
   result(): string | null {
     const c = this.#chess
     if (c.isCheckmate()) return c.turn() === 'w' ? 'Мат. Победили чёрные' : 'Мат. Победили белые'

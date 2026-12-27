@@ -4,7 +4,7 @@ import {Relay, roomIdOf} from './relay'
 import {deviceId} from './store'
 
 /** Всегда шлём партию целиком: потерянное сообщение исправит следующее. */
-export type Hello = {id: string; device: string; since: number; color: Color; moves: string[]; bye?: true}
+export type Hello = {id: string; device: string; since: number; color: Color; moves: string[]; bye?: true; again?: true}
 export type Link = 'direct' | 'relay' | 'offline'
 
 const isHello = (d: any): d is Hello =>
@@ -43,6 +43,8 @@ export class Net {
   #lastRelay = 0
   #startedAt = 0
   #hadPeer = false
+  /** Ухожу в партию-реванш: друг узнает об этом из прощания */
+  again = false
 
   constructor(
     private opts: {
@@ -50,6 +52,7 @@ export class Net {
       color: Color
       moves: () => readonly string[]
       onHello: (h: Hello) => void
+      onAgain: () => void
       onChange: () => void
       relayOnly: boolean
     }
@@ -139,6 +142,10 @@ export class Net {
     if (!isHello(data) || data.id === this.id) return
     if (data.bye) {
       this.#peers.delete(data.id)
+      if (data.again && data.color !== this.opts.color) {
+        this.opts.onHello(data) // последний ход мог не дойти
+        this.opts.onAgain()
+      }
       this.opts.onChange()
       return
     }
@@ -181,7 +188,7 @@ export class Net {
   }
 
   goodbye() {
-    const bye: Hello = {...this.#hello(), bye: true}
+    const bye: Hello = {...this.#hello(), bye: true, ...(this.again && {again: true as const})}
     if (this.link === 'direct') this.#send?.(bye)
     void this.#relay?.send(bye)
   }
@@ -191,7 +198,7 @@ export class Net {
     this.#timers.forEach(clearInterval)
     this.goodbye()
     await enqueue(async () => {
-      await new Promise(r => setTimeout(r, 150)) // прощание должно успеть уйти
+      await new Promise(r => setTimeout(r, this.again ? 900 : 150)) // прощание, а с ним и зов на реванш, должно успеть уйти
       await this.#stop()
     })
   }

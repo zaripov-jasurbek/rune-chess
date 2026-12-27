@@ -1,8 +1,9 @@
 import type {Color} from 'chess.js'
 import QRCode from 'qrcode'
 import {Board, type BoardOptions, type BoardView} from './board'
+import {type EndScreen, showEnd} from './end'
 import {Game, other, replay} from './game'
-import {makeHash, newSecret, parseHash} from './link'
+import {makeHash, newSecret, nextSecret, parseHash} from './link'
 import {Net} from './net'
 import {sound} from './sound'
 import {load, recent, save, type Saved} from './store'
@@ -84,7 +85,7 @@ function openLink() {
   play(invite.secret, saved?.color ?? invite.color, [...game.moves], saved?.guest ?? true, conflict)
 }
 
-function play(secret: string, me: Color, moves: string[], guest: boolean, conflict = false) {
+function play(secret: string, me: Color, moves: string[], guest: boolean, conflict = false, rematch = false) {
   leave()
   const game = new Game(moves)
   const stop = new AbortController()
@@ -106,6 +107,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
       <div id="slot"><p id="loading">Открываю храм…</p></div>
       <div id="bottom">
         <div id="note" role="alert"></div>
+        <button class="primary" id="rematch" hidden>Реванш</button>
         <div id="invite">
           <canvas id="qr" aria-label="QR-код приглашения"></canvas>
           <div class="side">
@@ -131,8 +133,45 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
       } else if (r === 'conflict' || r === 'illegal') conflict = true
       else conflict = false
     },
-    onChange: () => status()
+    onChange: () => status(),
+    onAgain: () => {
+      called = true
+      if (ended && !screen) openEnd()
+      screen?.invited()
+      status()
+    }
   })
+
+  // ---------- конец партии ----------
+  const already = game.over // открыли уже законченную партию
+  let ended = false
+  let called = false // друг зовёт на реванш
+  let screen: EndScreen | null = null
+  const again = async () => {
+    net.again = true // друг увидит приглашение
+    const next = await nextSecret(secret)
+    if (signal.aborted) return
+    const saved = load(next)
+    play(next, saved?.color ?? other(me), saved?.moves ?? [], saved?.guest ?? guest, false, true)
+  }
+  const openEnd = () => {
+    const end = game.ending()
+    if (signal.aborted || screen || !end) return
+    screen = showEnd($('.game'), {
+      how: !end.winner ? 'draw' : end.winner === me ? 'won' : 'lost', reason: end.reason, me,
+      onAgain: again, onHome: () => home(),
+      onLook: () => { screen = null; status() }
+    })
+    if (called) screen.invited()
+    status()
+  }
+  /** Даём рассмотреть последний удар, потом показываем итог */
+  const onEnd = () => {
+    if (ended || conflict || net.seatTaken) return
+    ended = true
+    setTimeout(openEnd, already ? 0 : 1100)
+  }
+  signal.addEventListener('abort', () => screen?.close())
   const canMove = () => !game.over && game.turn === me && !net.seatTaken && !conflict
   const onMove = (uci: string) => {
     if (!game.move(uci)) return
@@ -141,7 +180,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     update()
   }
   const session: NonNullable<typeof current> = {net, stop, board: null}
-  void makeBoard({game, me, canMove, onMove}).then(board => {
+  void makeBoard({game, me, canMove, onMove, onEnd}).then(board => {
     if (signal.aborted) return board.dispose()
     session.board = board
     $('#slot').replaceChildren(board.el)
@@ -170,11 +209,17 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
         ? 'Партии на двух телефонах разошлись. Начните новую игру.'
         : '')
     // После мата ссылку показываем тому, кто его поставил: друг мог не увидеть ход.
-    const waiting = link === 'offline' && !net.seatTaken && !conflict && (!game.over || game.turn !== me)
+    const waiting = link === 'offline' && !net.seatTaken && !conflict && !called && (!game.over || game.turn !== me)
+    screen?.hint(called ? 'Друг зовёт на реванш и уже ждёт'
+      : waiting && !already ? 'Друг не на связи. Закрой этот экран, чтобы отправить ему последний ход' : '')
+    $('#rematch').hidden = !ended || !!screen || !game.over
+    setText('#rematch', called ? 'Принять реванш' : 'Реванш')
     $('#invite').hidden = !waiting
     if (!waiting) return
     setText('#hint', !game.moves.length
-      ? 'Друг сканирует QR или открывает ссылку.'
+      ? rematch
+        ? `Реванш: теперь ты играешь ${me === 'w' ? 'белыми' : 'чёрными'}. Ждём друга, ему пришло приглашение. Если он уже вышел, отправь ссылку.`
+        : 'Друг сканирует QR или открывает ссылку.'
       : game.turn === me
         ? 'Партия сохранена. Можно ходить, друг увидит ход, когда вернётся.'
         : 'Друг не на связи. Можно отправить ему ход ссылкой.')
@@ -193,6 +238,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   }
 
   $('#back').onclick = () => home()
+  $('#rematch').onclick = () => { $<HTMLButtonElement>('#rematch').disabled = true; void again() }
   const speaker = () => {
     const b = $('#sound')
     b.setAttribute('aria-pressed', String(sound.on))

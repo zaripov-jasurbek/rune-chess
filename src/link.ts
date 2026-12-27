@@ -37,6 +37,12 @@ export const newSecret = () => {
 export const makeHash = ({secret, color, moves}: Invite) =>
   `#1.${secret}.${color}` + (moves.length ? `.${packMoves(moves)}` : '')
 
+/** Код партии-реванша. Оба игрока получают его из кода нынешней, поэтому сойдутся без новой ссылки. */
+export const nextSecret = async (secret: string) => {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`rune-chess/rematch/${secret}`))
+  return Array.from(new Uint8Array(hash, 0, 22), b => ABC[b & 63]).join('')
+}
+
 export const parseHash = (hash: string): Invite | null => {
   const m = /^#1\.([\w-]{22})\.([wb])(?:\.([\w-]*))?$/.exec(hash)
   if (!m) return null
