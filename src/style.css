@@ -71,4 +71,5 @@ header button { border: 0; background: none; padding: 0 4px; }
 .game.full #top { top: 0; padding: calc(env(safe-area-inset-top) + 6px) 0 12px; background: linear-gradient(#05070ce6, #05070c00); }
 .game.full #bottom { bottom: 0; padding-bottom: env(safe-area-inset-bottom); background: linear-gradient(#05070c00, #05070ce6 24px); }
 .game.full button { pointer-events: auto; }
+.game.full #turn, .game.full #link, .game.full #back { text-shadow: 0 1px 3px #000, 0 0 10px #000c; }
 .game.full #top > *, .game.full #bottom > * { max-width: 560px; margin-inline: auto; }

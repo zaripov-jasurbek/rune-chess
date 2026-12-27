@@ -6,7 +6,7 @@
 - `src/link.ts`: ссылка-приглашение и ход ссылкой
 - `src/net.ts`: связь: WebRTC (Trystero), запасной канал через реле
 - `src/relay.ts`: зашифрованный запасной канал через публичные реле Nostr
-- `src/scene/`: 3D-храм, статуи и руны (Three.js)
+- `src/scene/`: 3D-сцена (Three.js): `table.ts` доска, `hall.ts` зал вокруг, `statues.ts` фигуры, `acts.ts` бои
 - `src/board.ts`: плоская доска, запасной вариант (`?flat`)
 
 Команды: `npm run dev`, `npm test`, `npm run build`.

@@ -23,7 +23,7 @@ for (const who of ['king', 'queen', 'bishop', 'knight', 'pawn']) {
       if (w) moving++
     }
     const a = MeshoptEncoder.encodeVertexBuffer(raw, n, 12)
-    writeFileSync(url, Buffer.concat([Buffer.from(new Uint32Array([n, m, a.length, ib]).buffer), src.subarray(16, 40), a, src.subarray(40 + va, 40 + va + ib)]))
+    writeFileSync(url, Buffer.concat([Buffer.from(new Uint32Array([n, m, a.length, ib]).buffer), src.subarray(16, 40), a, src.subarray(40 + va)]))
     console.log(file, `${moving} из ${n} вершин`)
   }
 }

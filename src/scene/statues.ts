@@ -2,7 +2,7 @@ import type {Color, PieceSymbol} from 'chess.js'
 import * as THREE from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import type {Pose} from './acts'
-import {CLAY} from './figure'
+import {CLAY, type Detail} from './figure'
 import {glowParts} from './glow'
 import {type Chunk, shatter} from './shatter'
 import {type Bend, bendShadow, runeMaterial, runeTexture, stone, type StoneOptions} from './stone'
@@ -203,6 +203,8 @@ export const LOOK = {
   w: {stone: 0xbb9a63, rune: 0xff8a14},
   b: {stone: 0x3b4560, rune: 0x2f9bff}
 } as const
+/** Ниже скольких пикселей ростом фигуре хватает лёгкой копии */
+const SMALL = 190
 const DANGER = new THREE.Color(0xff2a12)
 
 /** Одна фигура: каменное тело и светящиеся руны с собственной яркостью. */
@@ -232,6 +234,19 @@ export class Statue {
     this.#base = new THREE.Color(rune)
     const runes = new THREE.Mesh(shape.runes, this.#rune)
     this.root.add(mesh, runes)
+    // Сначала фигуры: они закрывают доску и зал, и закрытое не считается зря
+    mesh.renderOrder = -4
+    const detail = shape.body.userData.detail as Detail | undefined
+    if (detail) {
+      // Издали треугольники мельче пикселя, хватает лёгкой копии. Тени нужен только силуэт
+      mesh.onBeforeRender = (r, _, camera) => {
+        const far = camera.position.distanceTo(this.root.position) * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360)
+        const pixels = (shape.height * this.root.scale.y * r.domElement.height) / 2 / far
+        shape.body.setDrawRange(...(this.#moving || pixels > SMALL ? detail.full : detail.small))
+      }
+      mesh.onBeforeShadow = () => shape.body.setDrawRange(...detail.shade)
+    }
+    this.root.name = 'фигуры'
     this.root.scale.setScalar(SIZE)
     this.root.rotation.order = 'YXZ'
     this.root.rotation.y = this.yaw = this.face + (type === 'n' ? 1.15 : 0)

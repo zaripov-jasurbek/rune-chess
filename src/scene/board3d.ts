@@ -96,9 +96,9 @@ export class Board3D implements BoardView {
     r.domElement.setAttribute('aria-label', 'Шахматная доска')
     this.el.append(r.domElement)
 
-    this.#scene.background = new THREE.Color(0x05070c)
-    this.#scene.fog = new THREE.Fog(0x05070c, 19, 38)
-    this.#temple = new Temple(o.me)
+    this.#scene.background = new THREE.Color(0x060a16)
+    this.#scene.fog = new THREE.Fog(0x060a16, 19, 38)
+    this.#temple = new Temple(o.me, this.#shine.texture, r, this.#factory)
     this.#scene.add(this.#temple.root, this.#marks)
 
     const ring = this.#markTexture('ring')

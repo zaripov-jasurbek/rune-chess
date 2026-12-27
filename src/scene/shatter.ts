@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type {Detail} from './figure'
 
 export type Chunk = {geometry: THREE.BufferGeometry; center: THREE.Vector3; size: number}
 
@@ -33,7 +34,7 @@ export const shatter = (g: THREE.BufferGeometry, count: number): Chunk[] => {
   const nor = g.getAttribute('normal') as THREE.BufferAttribute
   const ao = g.getAttribute('aAo') as THREE.BufferAttribute | undefined
   const idx = g.index
-  const n = idx ? idx.count : pos.count
+  const n = (g.userData.detail as Detail | undefined)?.full[1] ?? idx?.count ?? pos.count
 
   // Центры подальше друг от друга, тогда куски выходят похожего размера
   const seeds = [new THREE.Vector3().fromBufferAttribute(pos, 0)]

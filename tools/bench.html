@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8"><title>Замер скорости</title>
+<style>html,body{margin:0;background:#000;color:#ccc;font:14px monospace}.board3d{position:absolute;top:0;left:0}</style>
+<script type="module">
+// Сколько стоит кадр и каждая часть сцены: /tools/bench.html, итог в window.report
+// Размер как у телефона 390x844 с двойной плотностью. &still только рисует кадр для сравнения снимков
+const q = new URLSearchParams(location.search)
+let scene, renderer
+window.__THREE_DEVTOOLS__ = new EventTarget()
+__THREE_DEVTOOLS__.addEventListener('observe', e => { if (e.detail.isScene) scene ??= e.detail; else renderer = e.detail })
+let seed = 7
+Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647 // снимки должны повторяться
+const {Board3D} = await import('/src/scene/board3d.ts')
+const {Game} = await import('/src/game.ts')
+let frame, now = 1000
+window.requestAnimationFrame = f => { frame = f; return 1 }
+const tick = (ms = 34) => { now += ms; const f = frame; f(now) }
+const board = await Board3D.open({game: new Game((q.get('moves') ?? 'e2e4,e7e5,g1f3,b8c6').split(',')), me: q.get('me') ?? 'w', canMove: () => true, onMove() {}})
+const big = +(q.get('big') ?? 1) // &big=3: больше пикселей, видно цену шейдеров
+board.el.style.cssText = `width:${(780 * big) / devicePixelRatio}px;height:${(1688 * big) / devicePixelRatio}px`
+document.body.append(board.el)
+board.setInsets(60 * big, 0) // считает размер сразу, даже если вкладка скрыта
+await new Promise(r => setTimeout(r, 2500))
+const gl = renderer.getContext(), px = new Uint8Array(4)
+const flush = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+for (let i = 0; i < 40; i++) tick()
+flush()
+Object.assign(window, {board, scene, renderer, tick, flush})
+if (!q.has('still')) {
+  // Пачка кадров за раз: один кадр короче точности часов
+  const once = () => { const t = performance.now(); for (let i = 0; i < 8; i++) tick(); flush(); return (performance.now() - t) / 8 }
+  const median = a => a.sort((x, y) => x - y)[a.length >> 1]
+  const parts = new Map()
+  scene.traverse(o => { if (o.isMesh || o.isPoints || o.isLight) { let p = o, n = ''; while (p && !n) { n = p.name; p = p.parent } parts.set(n || o.type, [...(parts.get(n || o.type) ?? []), o]) } })
+  const base = [], cost = {}
+  for (const n of parts.keys()) cost[n] = []
+  for (let r = 0; r < 7; r++) {
+    base.push(once())
+    for (const [n, list] of parts) {
+      const on = list.map(o => o.visible)
+      list.forEach(o => { o.visible = false })
+      const t = once()
+      list.forEach((o, i) => { o.visible = on[i] })
+      cost[n].push((base.at(-1) + once()) / 2 - t)
+    }
+  }
+  // Процессор отдельно: сколько занимает отдать кадр, не дожидаясь картинки
+  const cpu = []
+  for (let i = 0; i < 40; i++) { const t = performance.now(); tick(); cpu.push(performance.now() - t); flush() }
+  const {calls, triangles} = board.stats
+  window.report = {size: gl.drawingBufferWidth + 'x' + gl.drawingBufferHeight, frame: +median(base).toFixed(2), cpu: +median(cpu).toFixed(2), calls, triangles, cost: Object.fromEntries(Object.entries(cost).map(([n, a]) => [n, +median(a).toFixed(2)]).sort((a, b) => b[1] - a[1]))}
+}
+// Снимки для сравнения: await shot('до'), после правки и перезагрузки await compare('до'). Нужен &still
+const grab = () => { tick(); const c = document.createElement('canvas'); c.width = 780; c.height = 1688; const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(renderer.domElement, 0, 0, 780, 1688); return [c, g] }
+window.shot = async name => { const [c] = grab(); const b = await new Promise(r => c.toBlob(r)); await (await caches.open('bench')).put('/' + name, new Response(b)); return b.size }
+window.compare = async name => {
+  const [, g] = grab(), old = await createImageBitmap(await (await (await caches.open('bench')).match('/' + name)).blob())
+  const now = g.getImageData(0, 0, 780, 1688).data
+  g.drawImage(old, 0, 0)
+  const was = g.getImageData(0, 0, 780, 1688).data
+  let sum = 0, seen = 0
+  for (let i = 0; i < now.length; i += 4) { const d = Math.max(Math.abs(now[i] - was[i]), Math.abs(now[i + 1] - was[i + 1]), Math.abs(now[i + 2] - was[i + 2])); sum += d; if (d > 12) seen++ }
+  return {средняя_разница_из_255: +(sum / (now.length / 4)).toFixed(2), заметных_пикселей_процентов: +((seen / (now.length / 4)) * 100).toFixed(2)}
+}
+// Крупно рядом, слева было, справа стало: await look('до', x, y, ширина, высота, увеличение)
+window.look = async (name, x, y, w, h, k = 4) => {
+  const [c] = grab(), old = await createImageBitmap(await (await (await caches.open('bench')).match('/' + name)).blob())
+  const v = document.createElement('canvas'), g = v.getContext('2d')
+  v.width = w * k * 2 + 8; v.height = h * k; v.style.cssText = 'position:fixed;left:0;top:0;z-index:9'
+  g.imageSmoothingEnabled = false
+  g.drawImage(old, x, y, w, h, 0, 0, w * k, h * k); g.drawImage(c, x, y, w, h, w * k + 8, 0, w * k, h * k)
+  document.body.append(v)
+}
+document.title = 'готово'
+</script>

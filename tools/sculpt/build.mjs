@@ -1,5 +1,6 @@
 // node tools/sculpt/build.mjs king [шаг]   ->  public/figures/k.bin и лёгкая копия для доски k-far.bin
 import {writeFileSync} from 'node:fs'
+import {addLods} from './lods.mjs'
 import {build, encode} from './mesh.mjs'
 
 const [name, step = '0.018'] = process.argv.slice(2)
@@ -12,3 +13,4 @@ Object.keys(sizes).forEach((file, i) => {
   writeFileSync(new URL(`../../public/figures/${file}.bin`, import.meta.url), data)
   console.log(file, meshes[i].info, `${(data.length / 1024) | 0} КБ`)
 })
+addLods(fig.name)

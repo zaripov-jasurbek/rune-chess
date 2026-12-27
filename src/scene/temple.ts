@@ -1,6 +1,8 @@
 import type {Color} from 'chess.js'
 import * as THREE from 'three'
-import {ghostRuneMaterial, runeTexture, stone} from './stone'
+import {Hall, livingRock} from './hall'
+import type {StatueFactory} from './statues'
+import {makeTable} from './table'
 
 const FLAME_VERT = /* glsl */ `
 attribute float aSeed; varying vec2 vUv; varying float vSeed;
@@ -36,66 +38,25 @@ export class Temple {
   })
   #torches: {light: THREE.PointLight; base: number; seed: number}[] = []
   #embers: THREE.Points
-  #seal: THREE.Group
-  #sealMat: THREE.MeshBasicMaterial
+  #hall: Hall
+  #time = {value: 0}
 
-  constructor(me: Color) {
-    this.#board(me)
-    this.#hall()
+  /** env: что отражается в мраморе и золоте */
+  constructor(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer, factory: StatueFactory) {
+    this.#board(me, env, renderer)
+    this.#hall = new Hall(me, factory, env, this.#flame)
+    this.root.add(this.#hall.root)
     this.#lights()
     this.#embers = this.#makeEmbers()
-
-    // Печать глубоко в бездне, медленно вращается
-    const tex = runeTexture(23, 16, '#000')
-    this.#sealMat = ghostRuneMaterial(0x1d6fd0, tex)
-    this.#seal = new THREE.Group()
-    for (const [r, w, rep] of [[9, 0.9, 4], [11.5, 0.7, 6], [14, 0.9, 6]] as const) {
-      const g = new THREE.RingGeometry(r, r + w, 96, 1)
-      const uv = g.getAttribute('uv') as THREE.BufferAttribute
-      const pos = g.getAttribute('position')
-      for (let i = 0; i < uv.count; i++) {
-        const row = i >= uv.count / 2 ? 1 : 0
-        uv.setXY(i, ((i % (uv.count / 2)) / (uv.count / 2 - 1)) * rep, row)
-        void pos
-      }
-      const m = new THREE.Mesh(g, this.#sealMat)
-      m.rotation.x = -Math.PI / 2
-      this.#seal.add(m)
-    }
-    this.#seal.position.y = -17
-    this.root.add(this.#seal)
   }
 
-  #board(me: Color) {
-    const tile = new THREE.BoxGeometry(0.965, 0.3, 0.965)
-    const tiles = new THREE.InstancedMesh(tile, stone({color: 0xffffff, scale: 1.5, bump: 0.05, world: true, roughness: 0.75}), 64)
-    const m = new THREE.Matrix4()
-    const light = new THREE.Color(0x666268)
-    const dark = new THREE.Color(0x17181f)
-    for (let i = 0; i < 64; i++) {
-      const f = i % 8
-      const r = i >> 3
-      // Плиты чуть неровные, как в старом храме
-      m.makeTranslation(f - 3.5, -0.15 - ((i * 37) % 7) * 0.003, 3.5 - r)
-      tiles.setMatrixAt(i, m)
-      tiles.setColorAt(i, (f + r) % 2 ? light : dark)
-    }
-    tiles.receiveShadow = true
-    this.root.add(tiles)
-
-    const rock = stone({color: 0x3d3b3c, scale: 0.9, bump: 0.12, world: true})
-    const frame = (w: number, d: number, x: number, z: number) => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.44, d), rock)
-      b.position.set(x, -0.17, z)
-      b.receiveShadow = true
-      this.root.add(b)
-    }
-    frame(9, 0.48, 0, 4.26)
-    frame(9, 0.48, 0, -4.26)
-    frame(0.48, 8.04, 4.26, 0)
-    frame(0.48, 8.04, -4.26, 0)
+  #board(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer) {
+    const table = makeTable(me, env, renderer)
+    table.name = 'доска'
+    this.root.add(table)
 
     // Скала под доской сужается и уходит во тьму
+    const rock = livingRock(this.#time)
     const pillar = new THREE.CylinderGeometry(6.3, 2.6, 16, 4, 14).rotateY(Math.PI / 4)
     const p = pillar.getAttribute('position') as THREE.BufferAttribute
     for (let i = 0; i < p.count; i++) {
@@ -108,77 +69,12 @@ export class Temple {
     pillar.computeVertexNormals()
     const col = new THREE.Mesh(pillar, rock)
     col.position.y = -8.32
+    col.name = 'скала'
     this.root.add(col)
-
-    // Буквы и цифры на раме, повёрнуты к игроку
-    const side = me === 'w' ? 1 : -1
-    for (let i = 0; i < 8; i++) {
-      const file = me === 'w' ? i : 7 - i
-      const rank = me === 'w' ? i : 7 - i
-      this.#glyph('abcdefgh'[file]!, (i - 3.5) * side, 4.26 * side, side)
-      this.#glyph(String(rank + 1), -4.26 * side, (3.5 - i) * side, side)
-    }
-  }
-
-  #glyph(text: string, x: number, z: number, side: number) {
-    const c = document.createElement('canvas')
-    c.width = c.height = 64
-    const g = c.getContext('2d')!
-    g.font = '600 46px Georgia, serif'
-    g.textAlign = 'center'
-    g.textBaseline = 'middle'
-    g.fillStyle = '#d9c79c'
-    g.fillText(text, 32, 34)
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.4, 0.4),
-      new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.75, depthWrite: false})
-    )
-    m.rotation.set(-Math.PI / 2, 0, side > 0 ? 0 : Math.PI)
-    m.position.set(x, 0.056, z)
-    this.root.add(m)
-  }
-
-  #hall() {
-    const rock = stone({color: 0x45423f, scale: 0.7, bump: 0.14, world: true})
-    // Колонны вокруг доски поднимаются из бездны
-    const shaft = new THREE.LatheGeometry(
-      [[0.95, -16], [0.78, 1.2], [0.98, 1.35], [1.05, 1.7], [0.86, 1.85], [0.7, 2.0], [0, 2.0]].map(([x, y]) => new THREE.Vector2(x, y)), 10)
-    const spots: [number, number][] = [
-      [-6.6, -6.2], [6.6, -6.2], [-6.9, 0], [6.9, 0], [-6.6, 6.2], [6.6, 6.2],
-      [-2.6, -9.6], [2.6, -9.6], [-2.6, 9.6], [2.6, 9.6], [-10.5, -11], [10.5, -11], [-10.5, 11], [10.5, 11]
-    ]
-    const cols = new THREE.InstancedMesh(shaft, rock, spots.length)
-    const bowl = new THREE.LatheGeometry([[0.12, 2], [0.2, 2.1], [0.5, 2.35], [0.54, 2.48], [0.44, 2.42], [0, 2.3]].map(([x, y]) => new THREE.Vector2(x, y)), 14)
-    const bowls = new THREE.InstancedMesh(bowl, new THREE.MeshStandardMaterial({color: 0x3a2a1c, metalness: 0.7, roughness: 0.5, side: THREE.DoubleSide}), spots.length)
-    const plane = new THREE.PlaneGeometry(1.3, 1.9).translate(0, 0.8, 0)
-    plane.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(spots.map((_, i) => (i * 0.37) % 1)), 1))
-    const fire = new THREE.InstancedMesh(plane, this.#flame, spots.length)
-    const m = new THREE.Matrix4()
-    spots.forEach(([x, z], i) => {
-      const y = -0.9 - ((i * 29) % 11) * 0.09
-      cols.setMatrixAt(i, m.makeRotationY(i * 1.3).setPosition(x, y, z))
-      bowls.setMatrixAt(i, m.makeTranslation(x, y, z))
-      fire.setMatrixAt(i, m.makeTranslation(x, y + 2.4, z))
-    })
-    fire.frustumCulled = false
-    fire.renderOrder = 3
-    this.root.add(cols, bowls, fire)
-
-    // Обломки моста, повисшие над пропастью с обеих сторон
-    const slab = new THREE.BoxGeometry(2.2, 0.4, 1)
-    const bridge = new THREE.InstancedMesh(slab, rock, 8)
-    const q = new THREE.Quaternion()
-    for (let i = 0; i < 8; i++) {
-      const s = i < 4 ? -1 : 1
-      const k = i % 4
-      q.setFromEuler(new THREE.Euler(k * 0.07 * s, k * 0.05, (k % 2 ? 1 : -1) * 0.04 * k))
-      bridge.setMatrixAt(i, m.compose(new THREE.Vector3((k % 2) * 0.1, -0.35 - k * k * 0.1, s * (5.1 + k * 1.12)), q, new THREE.Vector3(1, 1, 1)))
-    }
-    this.root.add(bridge)
   }
 
   #lights() {
-    this.root.add(new THREE.HemisphereLight(0x7387b0, 0x14100f, 0.55))
+    this.root.add(new THREE.HemisphereLight(0x7387b0, 0x16263f, 0.6))
     const key = new THREE.DirectionalLight(0xffd9a8, 2.4)
     key.position.set(-7, 9, 1.5)
     key.castShadow = true
@@ -201,14 +97,30 @@ export class Temple {
     }
   }
 
+  /** Тёплые искры от огней и холодные из бездны */
   #makeEmbers() {
-    const n = 90
+    const n = 200
     const p = new Float32Array(n * 3)
-    for (let i = 0; i < n; i++) p.set([(Math.random() - 0.5) * 18, Math.random() * 14 - 9, (Math.random() - 0.5) * 18], i * 3)
+    const tint = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      p.set([(Math.random() - 0.5) * 20, Math.random() * 16 - 11, (Math.random() - 0.5) * 24], i * 3)
+      const k = 0.35 + Math.random() * 0.65
+      tint.set((i % 3 ? [0.25, 0.65, 1] : [1, 0.55, 0.2]).map(v => v * k), i * 3)
+    }
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(p, 3))
+    g.setAttribute('color', new THREE.BufferAttribute(tint, 3))
+    const c = document.createElement('canvas')
+    c.width = c.height = 32
+    const x = c.getContext('2d')!
+    const spot = x.createRadialGradient(16, 16, 0, 16, 16, 16)
+    spot.addColorStop(0, '#fff')
+    spot.addColorStop(0.3, '#fff9')
+    spot.addColorStop(1, '#fff0')
+    x.fillStyle = spot
+    x.fillRect(0, 0, 32, 32)
     const pts = new THREE.Points(g, new THREE.PointsMaterial({
-      color: 0xff9a45, size: 0.05, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false
+      map: new THREE.CanvasTexture(c), vertexColors: true, size: 0.13, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
     }))
     pts.frustumCulled = false
     this.root.add(pts)
@@ -216,15 +128,14 @@ export class Temple {
   }
 
   update(time: number, dt: number) {
-    this.#flame.uniforms.uTime!.value = time
+    this.#flame.uniforms.uTime!.value = this.#time.value = time
     for (const t of this.#torches)
       t.light.intensity = t.base * (0.82 + 0.12 * Math.sin(time * 9 + t.seed) + 0.1 * Math.sin(time * 14.3 + t.seed * 5))
-    this.#seal.rotation.y = time * 0.03
-    this.#sealMat.color.setHex(0x1d6fd0).multiplyScalar(0.3 + 0.1 * Math.sin(time * 0.7))
+    this.#hall.update(time)
     const p = this.#embers.geometry.getAttribute('position') as THREE.BufferAttribute
     for (let i = 0; i < p.count; i++) {
       let y = p.getY(i) + dt * (0.25 + (i % 5) * 0.06)
-      if (y > 5) y = -9
+      if (y > 5) y = -11
       p.setY(i, y)
       p.setX(i, p.getX(i) + Math.sin(time * 0.6 + i) * dt * 0.12)
     }

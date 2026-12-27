@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 
-const NOISE = /* glsl */ `
-varying vec3 vStone;
+/** Шум для каменных шейдеров */
+export const FBM = /* glsl */ `
 float h3(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x){
   vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
@@ -9,10 +9,19 @@ float n3(vec3 x){
              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 float fbm(vec3 p){ return n3(p) * .55 + n3(p * 2.1 + 7.) * .28 + n3(p * 4.3 + 3.) * .17; }
+`
+const NOISE = /* glsl */ `
+varying vec3 vStone;
+${FBM}
 uniform float uCrack;
+float crackLine = 1.; // расстояние до трещины, пригодится скале под доской
 float stoneHeight(vec3 p){
-  float crack = smoothstep(.035, .0, abs(fbm(p * 1.3 + 11.) - .5));
-  return mix(.5, fbm(p * 3.), .75) - crack * uCrack;
+  float h = mix(.5, fbm(p * 3.), .75);
+  #ifdef CRACKED
+    crackLine = abs(fbm(p * 1.3 + 11.) - .5);
+    h -= smoothstep(.035, .0, crackLine) * uCrack;
+  #endif
+  return h;
 }
 `
 
@@ -98,7 +107,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         #endif
         vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}${ao ? 'vAo = aAo;' : ''}`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal;' : ''}\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\n${crack ? '#define CRACKED' : ''}\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal;' : ''}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float sh = stoneHeight(vStone * uStone.x);
         ${ao ? `// Зерно видно только вблизи, издали они рябили бы
@@ -148,7 +157,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
     addBend(m, bend)
     m.side = THREE.DoubleSide // за отведённой рукой видно нутро статуи
   }
-  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}`
+  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}${!!crack}`
   return m
 }
 
