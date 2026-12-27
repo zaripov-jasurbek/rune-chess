@@ -39,6 +39,10 @@ export type StoneOptions = {
   /** Цвет металла там, где он размечен при лепке (aAo.z), и что в нём отражается */
   metal?: THREE.ColorRepresentation
   env?: THREE.Texture | null
+  /** Светлая кромка на гранях, которые уходят от взгляда: отделяет фигуру от доски */
+  rim?: THREE.ColorRepresentation
+  /** Жар на сколах расколотой фигуры, общий для всех её кусков */
+  heat?: {value: THREE.Color}
   /** Гнущийся камень: для фигуры, которая сейчас ходит или бьёт */
   bend?: Bend
 }
@@ -91,11 +95,15 @@ export const bendShadow = (b: Bend) => {
 }
 
 /** Старый камень: пятна, рельеф и трещины считаются в шейдере, без загрузки текстур. */
-export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, metal = 0xffffff, env = null, bend}: StoneOptions) => {
+export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, metal = 0xffffff, env = null, rim = 0, heat, bend}: StoneOptions) => {
   const m = new THREE.MeshStandardMaterial({color, roughness, metalness: 0.04, envMap: env, envMapIntensity: 0.9})
   m.onBeforeCompile = s => {
     s.uniforms.uCrack = {value: crack}
-    if (ao) s.uniforms.uMetal = {value: new THREE.Color(metal)}
+    if (ao) {
+      s.uniforms.uMetal = {value: new THREE.Color(metal)}
+      s.uniforms.uRim = {value: new THREE.Color(rim)}
+    }
+    if (heat) s.uniforms.uHeat = heat
     s.uniforms.uStone = {value: new THREE.Vector2(scale, bump)}
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vStone;${ao ? 'attribute vec3 aAo; varying vec3 vAo;' : ''}`)
@@ -107,7 +115,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         #endif
         vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}${ao ? 'vAo = aAo;' : ''}`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${crack ? '#define CRACKED' : ''}\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal;' : ''}\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\n${crack ? '#define CRACKED' : ''}\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal, uRim;' : ''}${heat ? 'uniform vec3 uHeat;' : ''}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float sh = stoneHeight(vStone * uStone.x);
         ${ao ? `// Зерно видно только вблизи, издали они рябили бы
@@ -136,8 +144,14 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         }`)
       // Камень сам не светится. Одна бракованная точка на ребре иначе раздувается свечением во вспышку.
       .replace('#include <opaque_fragment>', `
+        ${ao ? `// Делить на длину нормали нельзя без запаса: на тонкой кромке она нулевая, и «не число» свечение разносит на весь экран
+        float graze = 1. - clamp(dot(vNormal, vViewPosition) / max(length(vNormal) * length(vViewPosition), 1e-4), 0., 1.);
+        outgoingLight += uRim * graze * graze * graze * open;` : ''}
         if (!(dot(outgoingLight, vec3(1.)) < 1e4)) outgoingLight = diffuseColor.rgb * .3;
         outgoingLight = clamp(outgoingLight, 0., .85);
+        ${heat ? `// Скол помечен отрицательной долей металла (shatter.ts): раскалённые жилы гаснут последними
+        float hot = smoothstep(-.3, -.9, vAo.z);
+        outgoingLight += uHeat * hot * (.25 + 1.5 * smoothstep(.5, .7, sh));` : ''}
         #include <opaque_fragment>`)
   }
   if (ao) {
@@ -157,7 +171,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
     addBend(m, bend)
     m.side = THREE.DoubleSide // за отведённой рукой видно нутро статуи
   }
-  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}${!!crack}`
+  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}${!!crack}${!!heat}`
   return m
 }
 
@@ -218,6 +232,8 @@ export const runeMaterial = (color: THREE.ColorRepresentation, map: THREE.Textur
         vec3 sign = texture2D(map, vMapUv).rgb;
         bool bare = vLit < -1.5;
         diffuseColor.rgb *= bare ? max(sign - .21, 0.) * 1.27 : sign * (1. + vLit);
+        // Самая светлая грань камня ловит блик
+        if (!bare) diffuseColor.rgb += dot(diffuseColor.rgb, vec3(.2)) * smoothstep(.3, .6, vLit);
         diffuseColor.a = bare ? 0. : 1.;`)
   }
   addBend(m, bend)

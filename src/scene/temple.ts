@@ -50,6 +50,9 @@ const FIRE = {warm: 0xffcf7a, deep: 0xff5a10, light: 0xff7a2c}
 /** Цвет огней, когда партия решена: золотой у белых, синий у чёрных */
 const VICTORY = {w: {warm: 0xffe9a0, deep: 0xffa21a, light: 0xffb84a}, b: {warm: 0xa8dcff, deep: 0x1466ff, light: 0x3a8cff}} as const
 
+/** Огни, пока король под шахом */
+const ALARM = {warm: 0xff8a5a, deep: 0xd01208, light: 0xff2c14}
+
 /** Зал над пропастью: всё, что не относится к самой партии. */
 export class Temple {
   readonly root = new THREE.Group()
@@ -152,19 +155,37 @@ export class Temple {
 
   /** Огни переходят к цвету победителя, k от 0 до 1 */
   mood(winner: Color, k: number) {
-    const to = VICTORY[winner]
-    const u = this.#flame.uniforms
-    ;(u.uWarm!.value as THREE.Color).set(FIRE.warm).lerp(new THREE.Color(to.warm), k)
-    ;(u.uDeep!.value as THREE.Color).set(FIRE.deep).lerp(new THREE.Color(to.deep), k)
-    this.#power = 1 + 0.5 * k
-    for (const {light} of this.#torches) light.color.set(FIRE.light).lerp(new THREE.Color(to.light), k)
+    this.#won = {winner, k}
+    this.#tint()
   }
+  #won: {winner: Color; k: number} = {winner: 'w', k: 0}
+  /** Король под шахом: огни краснеют и бьются. alarm это цель, fear это сколько уже есть */
+  alarm = false
+  #fear = 0
   #power = 1
+  #mix = new THREE.Color()
+
+  #tint() {
+    const {winner, k} = this.#won
+    const paint = (c: THREE.Color, part: 'warm' | 'deep' | 'light') =>
+      c.set(FIRE[part]).lerp(this.#mix.set(ALARM[part]), this.#fear * 0.85).lerp(this.#mix.set(VICTORY[winner][part]), k)
+    paint(this.#flame.uniforms.uWarm!.value as THREE.Color, 'warm')
+    paint(this.#flame.uniforms.uDeep!.value as THREE.Color, 'deep')
+    this.#power = 1 + 0.5 * k + 0.25 * this.#fear
+    for (const {light} of this.#torches) paint(light.color, 'light')
+  }
 
   update(time: number, dt: number) {
     this.#flame.uniforms.uTime!.value = this.#time.value = time
+    const goal = this.alarm ? 1 : 0
+    if (this.#fear !== goal) {
+      this.#fear += (goal - this.#fear) * (1 - Math.exp(-dt * 3))
+      if (Math.abs(goal - this.#fear) < 0.004) this.#fear = goal
+      this.#tint()
+    }
+    const beat = 1 + 0.22 * this.#fear * Math.sin(time * 6) // в такт дрожи короля
     for (const t of this.#torches)
-      t.light.intensity = t.base * this.#power * (0.82 + 0.12 * Math.sin(time * 9 + t.seed) + 0.1 * Math.sin(time * 14.3 + t.seed * 5))
+      t.light.intensity = t.base * this.#power * beat * (0.82 + 0.12 * Math.sin(time * 9 + t.seed) + 0.1 * Math.sin(time * 14.3 + t.seed * 5))
     this.#hall.update(time)
     const p = this.#embers.geometry.getAttribute('position') as THREE.BufferAttribute
     for (let i = 0; i < p.count; i++) {

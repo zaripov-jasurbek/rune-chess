@@ -51,8 +51,9 @@ const give = async (name, c, quality = 0.8) => {
 }
 board.el.style.width = 1200 / devicePixelRatio + 'px'; board.el.style.height = 1200 / devicePixelRatio + 'px'
 board.setInsets(Math.random(), 0)
-for (const o of [...by('фигуры'), ...by('лучи')]) o.visible = false
+for (const o of [...by('фигуры'), ...by('пятна'), ...by('лучи')]) o.visible = false
 scene.traverse(o => { if (o.isPoints || o.isSprite) o.visible = false })
+renderer.shadowMap.needsUpdate = true // иначе на мраморе останутся тени убранных фигур
 // Клетки светлая c4 и тёмная d4: камера прямо над серединой, клетка занимает почти весь кадр
 for (const [name, x, z] of [['marble-w', 0.5, 0.5], ['marble-b', -0.5, 0.5]]) {
   view = [x, 8, z + 0.001, x, 0, z, 6.2]
@@ -76,7 +77,7 @@ const make = new StatueFactory(new Map([['k', await loadFigure('k')]]), reflecti
 for (const color of ['w', 'b']) {
   const set = new THREE.Scene()
   const s = make.make('k', color)
-  s.root.scale.setScalar(1); s.root.rotation.y = Math.PI - 0.32; s.update(0)
+  s.root.scale.setScalar(1); s.update(0); s.root.rotation.y = Math.PI - 0.32; s.root.children[2].visible = false // update ставит свой поворот, контур вблизи не нужен
   const warm = color === 'w'
   const key = new THREE.DirectionalLight(warm ? 0xffe2b4 : 0xcfe0ff, 3.6); key.position.set(-2.2, 3.4, 3); key.castShadow = true
   key.shadow.mapSize.set(2048, 2048); key.shadow.normalBias = 0.006; Object.assign(key.shadow.camera, {left: -1.2, right: 1.2, top: 2, bottom: -1, near: 1, far: 9})
@@ -100,7 +101,7 @@ r.setSize(840, 1200)
 for (const type of KINDS) for (const color of ['w', 'b']) {
   const set = new THREE.Scene()
   const s = full.make(type, color)
-  s.root.scale.setScalar(1); s.root.rotation.y = Math.PI - (type === 'n' ? 0.95 : 0.35); s.update(0)
+  s.root.scale.setScalar(1); s.update(0); s.root.rotation.y = Math.PI - (type === 'n' ? 0.95 : 0.35); s.root.children[2].visible = false // update ставит свой поворот, контур вблизи не нужен
   const warm = color === 'w'
   const key = new THREE.DirectionalLight(warm ? 0xffe2b4 : 0xcfe0ff, 3.6); key.position.set(-2.2, 3.4, 3); key.castShadow = true
   key.shadow.mapSize.set(2048, 2048); key.shadow.normalBias = 0.006; Object.assign(key.shadow.camera, {left: -1.2, right: 1.2, top: 2, bottom: -1, near: 1, far: 9})

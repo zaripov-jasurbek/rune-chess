@@ -45,7 +45,8 @@ export const glowParts = (type: PieceSymbol, band: THREE.BufferGeometry, solid: 
       // У каждой грани своя яркость, поэтому камень выглядит огранённым
       const face = [a, b, c].map((v, k) => v.fromBufferAttribute(cut, i + k))
       const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
-      const lit = 0.5 * n.dot(SUN) - 0.4 + (i % 2) * 0.12
+      const sun = Math.max(0, n.dot(SUN))
+      const lit = sun > 0.93 ? 0.45 : -0.86 + 0.7 * sun * sun + ((i / 3) % 2) * 0.2
       for (const v of face) o.idx.push(o.add([x + v.x * r, y + v.y * r, z + v.z * r], solid, 0.5, lit, arm))
     }
   for (const {p, signs, shift, arm} of strips) {

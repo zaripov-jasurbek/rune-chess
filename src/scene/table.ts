@@ -7,7 +7,9 @@ const SPAN = 9.3 // какой квадрат стола помещается н
 const BAKE = /* glsl */ `
 varying vec2 vUv;
 ${FBM}
-float veins(vec3 p, float w){ return smoothstep(w, 0., abs(fbm(p) - .5)); }
+// Жилы камня тянутся в одну сторону: вдоль них шум растянут, поперёк сжат, поэтому линии не сворачиваются в петли
+vec3 grainwise(vec3 p, float turn){ float c = cos(turn), s = sin(turn); return vec3((p.x * c + p.z * s) * .34, p.y, (p.z * c - p.x * s) * 1.5); }
+float veins(vec3 p, float w){ return smoothstep(w, 0., abs(n3(p) * .8 + n3(p * 2.7 + 4.) * .2 - .5)); }
 void main(){
   vec2 at = (vUv - .5) * ${SPAN};
   bool field = max(abs(at.x), abs(at.y)) < 4.02;
@@ -20,9 +22,16 @@ void main(){
   float power = pale ? .65 : field ? .34 : .55;
   vec3 warp = vec3(n3(p * 1.7), n3(p * 1.7 + 9.), n3(p * 1.7 + 21.)) - .5;
   float cloud = fbm(p * 1.4 + warp);
-  float line = max(veins(p * .9 + warp * 1.6, .024), .55 * veins(p * 1.9 + warp * 1.2 + 5., .016)) * smoothstep(.36, .6, cloud);
-  // Корень бережёт тёмные тона: в картинке всего 256 ступеней
-  gl_FragColor = vec4(sqrt(mix(color * (.72 + .56 * cloud), vein, line * power)), 1.);
+  vec3 rough = (vec3(n3(p * 7.), n3(p * 7. + 9.), n3(p * 7. + 21.)) - .5) * .16; // край жилы рваный
+  float turn = .75 + (field ? (h3(vec3(cell, 3.)) - .5) * .9 : 0.);
+  vec3 q = grainwise(p + warp * .55 + rough, turn), twig = grainwise(p + warp * .5 + rough + 31., turn - 1.1);
+  // Главная жила то толще, то тоньше, от неё отходят волосяные
+  float line = max(veins(q * 1.1, .012 + .05 * smoothstep(.45, .75, cloud)), .5 * veins(twig * 1.5, .014)) * smoothstep(.3, .52, cloud);
+  line = max(line, .3 * veins(q * 2.6 + 5., .02) * smoothstep(.45, .6, cloud));
+  float haze = veins(q * 1.1, .2) * .16; // вокруг жилы камень слегка подкрашен
+  float speck = n3(p * 46.) * .6 + n3(p * 90.) * .4;
+  // Корень бережёт тёмные тона: в картинке всего 256 ступеней. Четвёртое число это матовость: полировка неровная, жилы глуше
+  gl_FragColor = vec4(sqrt(mix(color * (.68 + .52 * cloud + .16 * speck), vein, max(line, haze) * power)), clamp(.3 + .26 * smoothstep(.3, .7, fbm(p * 2.3 + 40.)) + .16 * line, 0., 1.));
 }`
 
 /** Рисует мрамор всего стола один раз. Считать его в каждом кадре дорого: доска занимает пол-экрана. */
@@ -41,7 +50,7 @@ const bake = (renderer: THREE.WebGLRenderer) => {
 
 /** Полированный мрамор: цвет берётся с картинки по месту на столе */
 const marble = (picture: THREE.Texture, env: THREE.Texture) => {
-  const m = new THREE.MeshStandardMaterial({roughness: 0.34, metalness: 0, envMap: env, envMapIntensity: 0.55})
+  const m = new THREE.MeshStandardMaterial({metalness: 0, envMap: env, envMapIntensity: 0.55})
   m.onBeforeCompile = s => {
     s.uniforms.uPicture = {value: picture}
     s.vertexShader = s.vertexShader
@@ -55,8 +64,9 @@ const marble = (picture: THREE.Texture, env: THREE.Texture) => {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vAt; uniform sampler2D uPicture;')
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 tone = texture2D(uPicture, vAt).rgb;
-        diffuseColor.rgb = tone * tone;`)
+        vec4 tone = texture2D(uPicture, vAt);
+        diffuseColor.rgb = tone.rgb * tone.rgb;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tone.a;')
   }
   m.customProgramCacheKey = () => 'marble'
   return m

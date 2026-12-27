@@ -73,6 +73,19 @@ void main(){
   gl_FragColor = vec4(col * smoothstep(1., .96, r), 1.);
 }`
 
+/** Туман вокруг доски: стелется под рамой и редеет наружу */
+const HAZE = /* glsl */ `
+uniform sampler2D uMist; uniform float uTime; uniform vec3 uColor; varying vec3 vAt;
+void main(){
+  vec2 q = abs(vAt.xz) - 3.9;
+  float away = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
+  float near = smoothstep(-.2, .8, away) * smoothstep(5.2, 1., away);
+  float n = texture2D(uMist, vAt.xz * .055 + vec2(uTime * .006, -uTime * .004)).r;
+  float m = texture2D(uMist, vAt.xz * .13 + vec2(-uTime * .009, uTime * .007) + n * .2).r;
+  float a = near * smoothstep(.36, .78, n * .55 + m * .5) * .62;
+  gl_FragColor = vec4(uColor * (.6 + .8 * m), a);
+}`
+
 /** Луч света: гаснет к краям конуса и книзу */
 const RAY_VERT = /* glsl */ `varying vec2 vUv; varying float vSoft;
 void main(){ vUv = uv; vec4 v = modelViewMatrix * vec4(position, 1.); vSoft = abs(dot(normalize(normalMatrix * normal), normalize(-v.xyz))); gl_Position = projectionMatrix * v; }`
@@ -114,6 +127,12 @@ export class Hall {
     abyss.name = 'бездна'
     abyss.renderOrder = 1 // последней: под доской и скалами её не видно
     this.root.add(abyss)
+
+    const haze = new THREE.Mesh(new THREE.PlaneGeometry(19, 19).rotateX(-Math.PI / 2), paint(FLAT_VERT, HAZE, {transparent: true, depthWrite: false}, new THREE.Color(0.05, 0.075, 0.13)))
+    haze.position.y = -0.95
+    haze.name = 'туман'
+    haze.renderOrder = 0.5 // под пламенем и лучами
+    this.root.add(haze)
 
     // Печать над туманом: три кольца рун крутятся в разные стороны
     this.#sealMat = ghostRuneMaterial(0xffffff, runeTexture(23, 16, '#000'))
@@ -337,7 +356,7 @@ export const livingRock = (time: {value: number}) => {
           float vein = crackLine;
           float deep = smoothstep(-.7, -4.5, vStone.y);
           float pulse = .55 + .45 * sin(uTime * 1.1 + vStone.y * 1.4 + vStone.x * .6);
-          totalEmissiveRadiance += vec3(.05, .42, 1.) * (smoothstep(.03, 0., vein) * 1.5 + smoothstep(.12, 0., vein) * .22) * deep * pulse;
+          totalEmissiveRadiance += vec3(.05, .42, 1.) * (smoothstep(.022, 0., vein) * .42 + smoothstep(.1, 0., vein) * .05) * deep * pulse;
         }`)
   }
   m.customProgramCacheKey = () => 'livingRock'

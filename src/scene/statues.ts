@@ -222,7 +222,7 @@ const grounded = (g: G, height: number) => {
 }
 /** Чем важнее фигура, тем ярче на ней металл: пешка в тусклой бронзе, король в чистом золоте */
 const RICH: Record<PieceSymbol, number> = {p: 0.42, r: 0.6, n: 0.68, b: 0.75, q: 1, k: 1.08}
-const CONTOUR = {w: 0x120a04, b: 0x04060f} as const
+const CONTOUR = {w: 0x120a04, b: 0x0a1224} as const
 
 export const LOOK = {
   w: {stone: 0xbb9a63, rune: 0xff8a14},
@@ -264,7 +264,7 @@ export class Statue {
     this.#rune = runeMaterial(rune, signs, this.#bend) // камни и надписи гнутся вместе с телом
     this.#base = new THREE.Color(rune)
     const runes = new THREE.Mesh(shape.runes, this.#rune)
-    this.#contour = new THREE.Mesh(shape.body, contourMaterial(CONTOUR[color], 0.024, this.#bend))
+    this.#contour = new THREE.Mesh(shape.body, contourMaterial(CONTOUR[color], 0.014, this.#bend))
     this.#contour.renderOrder = -3.5
     this.root.add(mesh, runes, this.#contour)
     // Сначала фигуры: они закрывают доску и зал, и закрытое не считается зря
@@ -310,6 +310,10 @@ export class Statue {
     this.root.position.set(p.x, p.y + edge, p.z)
     this.root.rotation.set(-p.pitch, p.yaw, -p.roll)
     this.glow = p.glow
+  }
+  /** Камень для осколков: на сколах он раскалён */
+  hot(heat: {value: THREE.Color}) {
+    return stone({...this.look, heat: this.look.ao ? heat : undefined})
   }
   /** Где статуя окажется в этой позе (для следа от клинка) */
   static place(p: Pose, type: PieceSymbol) {
@@ -411,8 +415,8 @@ export class StatueFactory {
   constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map(), env: THREE.Texture | null = null) {
     const clay = {scale: 2.6, bump: 0.02, crack: 0, ao: true, env}
     this.#clayLook = {
-      w: {...clay, color: 0xb8a987, roughness: 0.7, metal: 0xffc45c},
-      b: {...clay, color: 0x6a80bd, roughness: 0.45, metal: 0xe4ecff}
+      w: {...clay, color: 0xd6cbb2, roughness: 0.55, metal: 0xffbe4e, rim: 0x3a2a14},
+      b: {...clay, color: 0x27304a, roughness: 0.36, metal: 0xe4ecff, rim: 0x4a6aa8}
     }
   }
   #bodyLook = {

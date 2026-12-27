@@ -25,7 +25,8 @@ const full = q.has('full')
 if (full) board.el.style.cssText = 'width:600px;height:760px'
 document.body.append(board.el)
 await new Promise(r => setTimeout(r, 1800)) // размер и подготовка кусков
-while (board.el.querySelector('canvas').width < 100) await new Promise(r => setTimeout(r, 100))
+board.setInsets(1, 0) // считает размер сразу: в скрытой вкладке браузер о нём не сообщает, и кадр был бы из одного пикселя
+board.setInsets(0, 0)
 for (let i = 0; i < 4; i++) tick(33)
 if (!game.move(uci)) throw new Error('Ход не по правилам')
 board.render()

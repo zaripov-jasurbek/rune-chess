@@ -95,7 +95,7 @@ export const shatter = (g: THREE.BufferGeometry, count: number): Chunk[] => {
         a.set(from[0]!, from[1]!, from[2]!).sub(deep)
         b.set(to[0]!, to[1]!, to[2]!).sub(deep)
         const {x, y, z} = b.cross(a).normalize()
-        const rest = [x, y, z, 0.62, 0.5, 0] // на сколе камень ровный
+        const rest = [x, y, z, 0.62, 0.5, -1] // на сколе камень ровный; -1 вместо доли металла: здесь он тлеет
         data.push([...to.slice(0, 3), ...rest], [...from.slice(0, 3), ...rest], [deep.x, deep.y, deep.z, ...rest])
       })
     }
@@ -109,21 +109,26 @@ export const shatter = (g: THREE.BufferGeometry, count: number): Chunk[] => {
   })
 }
 
-type Piece = {mesh: THREE.Mesh; v: THREE.Vector3; spin: THREE.Vector3; r: number; age: number; life: number}
+type Piece = {mesh: THREE.Mesh; v: THREE.Vector3; spin: THREE.Vector3; from: Burst; r: number; age: number; life: number}
+/** Остывающий материал одного удара */
+type Burst = {material: THREE.Material; heat: THREE.Color; left: number}
 const EDGE = 4.5 // край рамы доски
 
 /** Обломки: летят, скачут по плитам, а за краем падают в пропасть. */
 export class Debris {
   readonly root = new THREE.Group()
   #pieces: Piece[] = []
+  #bursts: Burst[] = []
 
   get alive() {
     return this.#pieces.length > 0
   }
 
   /** from: статуя в миг удара, force: куда её ударили */
-  burst(chunks: readonly Chunk[], material: THREE.Material, from: THREE.Object3D, force: {x: number; z: number; up: number}) {
+  burst(chunks: readonly Chunk[], material: THREE.Material, heat: THREE.Color, from: THREE.Object3D, force: {x: number; z: number; up: number}) {
     from.updateMatrix()
+    const burst = {material, heat, left: chunks.length}
+    this.#bursts.push(burst)
     const scale = from.scale.x
     for (const c of chunks) {
       const mesh = new THREE.Mesh(c.geometry, material)
@@ -136,7 +141,7 @@ export class Debris {
       const high = 0.12 + Math.min(1, out.y / 0.9) * 0.95 // верх сносит ударом, постамент оседает грудой
       const rnd = () => Math.random() - 0.5
       this.#pieces.push({
-        mesh, r: Math.max(0.04, c.size * scale * 0.6), age: 0, life: 1.7 + Math.random() * 0.9,
+        mesh, from: burst, r: Math.max(0.04, c.size * scale * 0.6), age: 0, life: 1.7 + Math.random() * 0.9,
         v: new THREE.Vector3(
           force.x * high + out.x * 2.2 + rnd() * high, force.up * high * (0.5 + Math.random() * 0.7), force.z * high + out.z * 2.2 + rnd() * high),
         spin: new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(4 + 12 * high)
@@ -148,6 +153,7 @@ export class Debris {
   update(dt: number, plough?: THREE.Vector3) {
     const turn = new THREE.Quaternion()
     const axis = new THREE.Vector3()
+    for (const b of this.#bursts) b.heat.multiplyScalar(Math.exp(-dt * 1.5))
     this.#pieces = this.#pieces.filter(p => {
       const {mesh, v, spin} = p
       p.age += dt
@@ -178,14 +184,20 @@ export class Debris {
       const speed = spin.length()
       if (speed > 0.01) mesh.quaternion.premultiply(turn.setFromAxisAngle(axis.copy(spin).divideScalar(speed), speed * dt))
       const gone = sink > 0.6 || mesh.position.y < -14
-      if (gone) this.root.remove(mesh)
+      if (gone) {
+        this.root.remove(mesh)
+        if (!--p.from.left) p.from.material.dispose()
+      }
       else if (over && sink) mesh.scale.multiplyScalar(Math.exp(-dt * 1.6))
       return !gone
     })
+    this.#bursts = this.#bursts.filter(b => b.left)
   }
 
   clear() {
     this.root.clear()
+    for (const b of this.#bursts) b.material.dispose()
     this.#pieces = []
+    this.#bursts = []
   }
 }

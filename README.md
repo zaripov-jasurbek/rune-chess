@@ -11,7 +11,7 @@
 - `src/hud.ts`: таблички игроков, взятые фигуры и список ходов
 - `src/end.ts`: экран конца партии и реванш
 - `src/relay.ts`: зашифрованный запасной канал через публичные реле Nostr
-- `src/scene/`: 3D-сцена (Three.js): `table.ts` доска, `hall.ts` зал вокруг, `statues.ts` фигуры, `acts.ts` бои
+- `src/scene/`: 3D-сцена (Three.js): `table.ts` доска, `hall.ts` зал вокруг, `statues.ts` фигуры, `acts.ts` бои, `traces.ts` следы ударов и тени под фигурами, `grade.ts` цвет кадра
 - `src/sound.ts`: звуки, собраны из настоящих записей (`tools/sounds/`); послушать: `/tools/sounds.html` при `npm run dev`
 - `src/board.ts`: плоская доска, запасной вариант (`?flat`)
 

@@ -177,11 +177,20 @@ export class Sparks {
 export class Grit {
   readonly object: THREE.InstancedMesh
   #next = 0
-  #s: {at: THREE.Vector3; v: THREE.Vector3; axis: THREE.Vector3; turn: number; spin: number; size: number; life: number}[]
+  #s: {at: THREE.Vector3; v: THREE.Vector3; axis: THREE.Vector3; turn: number; spin: number; size: number; life: number; stone: THREE.Color; heat: THREE.Color | null; warmth: number}[]
+  #mix = new THREE.Color()
 
   constructor(private count = 150) {
     const g = new THREE.TetrahedronGeometry(1).scale(1, 0.7, 0.85)
-    this.object = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({flatShading: true, roughness: 0.9}), count)
+    const m = new THREE.MeshStandardMaterial({flatShading: true, roughness: 0.9})
+    // Цвет ярче единицы значит, что крошка раскалена и светит сама
+    m.onBeforeCompile = s => {
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <color_fragment>', 'diffuseColor.rgb *= min(vColor.rgb, vec3(1.));')
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += max(vColor.rgb - 1., 0.);')
+    }
+    m.customProgramCacheKey = () => 'grit'
+    this.object = new THREE.InstancedMesh(g, m, count)
     this.object.frustumCulled = false
     const zero = new THREE.Matrix4().makeScale(0, 0, 0)
     for (let i = 0; i < count; i++) {
@@ -189,11 +198,11 @@ export class Grit {
       this.object.setColorAt(i, new THREE.Color(1, 1, 1))
     }
     this.#s = Array.from({length: count}, () => ({
-      at: new THREE.Vector3(), v: new THREE.Vector3(), axis: new THREE.Vector3().randomDirection(), turn: 0, spin: 0, size: 0, life: 0
+      at: new THREE.Vector3(), v: new THREE.Vector3(), axis: new THREE.Vector3().randomDirection(), turn: 0, spin: 0, size: 0, life: 0, stone: new THREE.Color(), heat: null, warmth: 0
     }))
   }
 
-  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, color: THREE.Color) {
+  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, color: THREE.Color, heat: THREE.Color | null = null) {
     const i = this.#next++ % this.count
     const s = this.#s[i]!
     s.at.set(x, y, z)
@@ -201,6 +210,9 @@ export class Grit {
     s.spin = (Math.random() - 0.5) * 40
     s.size = 0.012 + Math.random() ** 2 * 0.04
     s.life = 1.2 + Math.random() * 1.4
+    s.stone.copy(color)
+    s.heat = heat
+    s.warmth = 1
     this.object.setColorAt(i, color)
     this.object.instanceColor!.needsUpdate = true
     this.object.visible = true
@@ -214,6 +226,12 @@ export class Grit {
       if (s.life <= 0) return
       alive = true
       s.life -= dt
+      if (s.heat) {
+        s.warmth *= Math.exp(-dt * 1.6)
+        const h = s.warmth
+        this.object.setColorAt(i, this.#mix.setRGB(s.stone.r + h * (1 + s.heat.r), s.stone.g + h * (1 + s.heat.g), s.stone.b + h * (1 + s.heat.b)))
+        this.object.instanceColor!.needsUpdate = true
+      }
       s.v.y -= 9.5 * dt
       s.at.addScaledVector(s.v, dt)
       const over = Math.abs(s.at.x) < 4.5 && Math.abs(s.at.z) < 4.5
