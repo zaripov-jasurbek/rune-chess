@@ -1,13 +1,14 @@
 import type {Color} from 'chess.js'
 import QRCode from 'qrcode'
 import {Board, type BoardOptions, type BoardView} from './board'
+import {showDeal} from './deal'
 import {type EndScreen, showEnd} from './end'
-import {Game, other, replay} from './game'
+import {type End, Game, offerStands, other, replay} from './game'
 import {homeHtml, lightHome, type Recent} from './home'
 import {makeHash, newSecret, nextSecret, parseHash} from './link'
-import {Net} from './net'
+import {Net, type Talk} from './net'
 import {sound} from './sound'
-import {load, recent, save, type Saved} from './store'
+import {load, recent, save, type Saved, type Table} from './store'
 
 const app = document.querySelector<HTMLElement>('#app')!
 const query = new URLSearchParams(location.search)
@@ -44,8 +45,8 @@ const leave = () => {
   sound.leave()
 }
 
-const describe = ({color, moves}: Saved): Recent => ({
-  color, status: new Game(moves).result() ?? (moves.length ? `Ход ${Math.floor(moves.length / 2) + 1}` : 'Ещё не начата')
+const describe = ({color, moves, end}: Saved): Recent => ({
+  color, status: new Game(moves, end).result() ?? (moves.length ? `Ход ${Math.floor(moves.length / 2) + 1}` : 'Ещё не начата')
 })
 
 function home(note = '') {
@@ -61,12 +62,12 @@ function home(note = '') {
     b.onclick = () => {
       const secret = newSecret()
       const color = b.dataset.color as Color
-      play(secret, color, [], false)
+      play(secret, color, {moves: []}, false)
     }
   })
   app.querySelectorAll<HTMLButtonElement>('[data-game]').forEach(b => {
     const g = games[Number(b.dataset.game)]!
-    b.onclick = () => play(g.secret, g.color, g.moves, g.guest)
+    b.onclick = () => play(g.secret, g.color, g, g.guest)
   })
 }
 
@@ -76,33 +77,47 @@ function openLink() {
   if (!invite) return home(location.hash.length > 1 ? 'Ссылка повреждена. Попроси друга отправить её ещё раз.' : '')
   if (!replay(invite.moves)) return home('В ссылке есть ход не по правилам.')
   const saved = load(invite.secret)
-  const game = new Game(saved?.moves ?? [])
-  const conflict = game.merge(invite.moves) === 'conflict'
-  play(invite.secret, saved?.color ?? invite.color, [...game.moves], saved?.guest ?? true, conflict)
+  const game = new Game(saved?.moves ?? [], saved?.end)
+  const conflict = game.merge(invite.moves, invite.end) === 'conflict'
+  const me = saved?.color ?? invite.color
+  // Свою же ссылку игрок тоже может открыть, тогда предложение в ней не от друга
+  const theirs = Math.max(saved?.theirs ?? -1, me === invite.color && !conflict ? invite.offer ?? -1 : -1)
+  play(invite.secret, me, {...saved, moves: [...game.moves], end: game.end, theirs}, saved?.guest ?? true, conflict)
 }
 
-function play(secret: string, me: Color, moves: string[], guest: boolean, conflict = false, rematch = false) {
+function play(secret: string, me: Color, table: Table, guest: boolean, conflict = false, rematch = false) {
   leave()
-  const game = new Game(moves)
+  const game = new Game(table.moves, table.end)
+  let {offer, theirs, declined} = table
   const stop = new AbortController()
   const {signal} = stop
-  const persist = () => save({secret, color: me, moves: [...game.moves], guest})
+  const persist = () => save({secret, color: me, moves: [...game.moves], end: game.end, offer, theirs, declined, guest})
   persist()
   // В адресе остаётся ссылка с цветом соперника: её безопасно переслать.
   // У гостя адрес свой, чтобы «Открыть в Safari» из Telegram сохранило место.
   history.replaceState(null, '', page + makeHash({secret, color: guest ? me : other(me), moves: []}))
 
-  const invite = () => page + makeHash({secret, color: other(me), moves: [...game.moves]})
+  /** Моё предложение ничьей ждёт ответа */
+  const offered = () => !game.over && offerStands(offer, me, game.moves.length)
+  /** Друг предложил ничью, и я ещё не ответил */
+  const asked = () => !game.over && theirs !== undefined && theirs > (declined ?? -1) && offerStands(theirs, other(me), game.moves.length)
+
+  const invite = () => page + makeHash({secret, color: other(me), moves: [...game.moves], end: game.end, offer: offered() ? offer : undefined})
 
   app.innerHTML = `
     <section class="game">
       <div id="top">
-        <header><button id="back" aria-label="В меню">Меню</button><div id="state"><div id="link" role="status"></div><button id="sound" aria-label="Звук"></button></div></header>
+        <header><button id="back" aria-label="В меню">Меню</button><div id="state"><div id="link" role="status"></div><button id="deal" aria-label="Ничья или сдача" title="Ничья или сдача" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V3.5"/><path class="body" d="M6 4.5c4-2.6 7 2.4 12.5 0v8.6c-5.5 2.4-8.5-2.6-12.5 0z"/></svg></button><button id="sound" aria-label="Звук"></button></div></header>
         <div id="turn" role="status"></div>
       </div>
       <div id="slot"><p id="loading">Открываю храм…</p></div>
       <div id="bottom">
         <div id="note" role="alert"></div>
+        <div id="say" role="status"></div>
+        <div id="offer" hidden>
+          <p role="alert"></p>
+          <div class="more"><button class="primary" id="agree">Принять</button><button id="refuse">Отказаться</button></div>
+        </div>
         <button class="primary" id="rematch" hidden>Реванш</button>
         <div id="invite">
           <canvas id="qr" aria-label="QR-код приглашения"></canvas>
@@ -119,15 +134,23 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
   const net = new Net({
     secret, color: me, relayOnly,
     moves: () => game.moves,
+    talk: () => ({end: game.end, offer: offered() ? offer : undefined, declined}),
     onHello: h => {
-      if (h.color === me && h.moves.length <= game.moves.length) return
-      const r = game.merge(h.moves)
+      if (h.color === me && h.moves.length <= game.moves.length && !h.end) return
+      const r = game.merge(h.moves, h.end)
       if (r === 'updated') {
         conflict = false
         persist()
         update()
+        // Итог уже показали, а в пути был ход, который его изменил, например мат
+        if (screen && game.ending()?.reason !== told) {
+          screen.close()
+          screen = null
+          openEnd()
+        }
       } else if (r === 'conflict' || r === 'illegal') conflict = true
       else conflict = false
+      if (h.color !== me && !conflict) hear(h)
     },
     onChange: () => status(),
     onAgain: () => {
@@ -138,21 +161,79 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     }
   })
 
+  // ---------- сдача и ничья ----------
+  let refusedAt = -1 // после скольких ходов друг отказался от ничьей: в той же позиции не переспрашиваем
+  let sheet: ReturnType<typeof showDeal> | null = null
+  const finish = (end: End) => {
+    if (!canMoveOn() || !game.finish(end)) return
+    persist()
+    net.push()
+    update()
+  }
+  /** Партию закончил я (о ничьей по соглашению знает каждый из нас, поэтому ссылка не помешает обоим) */
+  const last = () => game.end ? game.end !== other(me) : game.turn !== me
+  /** Партию ещё можно играть и заканчивать с этого телефона */
+  const canMoveOn = () => !game.over && !net.seatTaken && !conflict
+  /** Что друг говорит о ничьей */
+  const hear = (h: Talk) => {
+    if (h.offer !== undefined && h.offer <= game.moves.length && h.offer > (theirs ?? -1)) {
+      theirs = h.offer
+      persist()
+    }
+    if (offered() && h.declined !== undefined && h.declined >= offer!) {
+      dropOffer()
+    }
+    // Оба предложили ничью: значит, согласны
+    if (offered() && asked()) finish('d')
+  }
+  const dropOffer = () => {
+    offer = undefined
+    refusedAt = game.moves.length
+    persist()
+  }
+  const refuse = () => {
+    declined = theirs
+    persist()
+    net.push()
+    status()
+  }
+  const propose = () => {
+    if (!canMoveOn()) return
+    if (asked()) return finish('d')
+    offer = game.moves.length
+    persist()
+    net.push()
+    status()
+  }
+  const openDeal = () => {
+    if (sheet || !canMoveOn()) return
+    sheet = showDeal($('.game'), {
+      draw: asked() ? 'accept'
+        : offered() ? {wait: 'Ничья уже предложена, ждём ответа.'}
+        : refusedAt === game.moves.length ? {wait: 'Друг отказался от ничьей. Снова предложить можно после следующего хода.'}
+        : 'offer',
+      onDraw: propose, onResign: () => finish(me), onClose: () => { sheet = null }
+    })
+  }
+  signal.addEventListener('abort', () => sheet?.close())
+
   // ---------- конец партии ----------
   const already = game.over // открыли уже законченную партию
   let ended = false
   let called = false // друг зовёт на реванш
   let screen: EndScreen | null = null
+  let told = '' // какой итог на экране
   const again = async () => {
     net.again = true // друг увидит приглашение
     const next = await nextSecret(secret)
     if (signal.aborted) return
     const saved = load(next)
-    play(next, saved?.color ?? other(me), saved?.moves ?? [], saved?.guest ?? guest, false, true)
+    play(next, saved?.color ?? other(me), saved ?? {moves: []}, saved?.guest ?? guest, false, true)
   }
   const openEnd = () => {
     const end = game.ending()
     if (signal.aborted || screen || !end) return
+    told = end.reason
     screen = showEnd($('.game'), {
       how: !end.winner ? 'draw' : end.winner === me ? 'won' : 'lost', reason: end.reason, me,
       onAgain: again, onHome: () => home(),
@@ -168,7 +249,7 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     setTimeout(openEnd, already ? 0 : 1100)
   }
   signal.addEventListener('abort', () => screen?.close())
-  const canMove = () => !game.over && game.turn === me && !net.seatTaken && !conflict
+  const canMove = () => canMoveOn() && game.turn === me
   const onMove = (uci: string) => {
     if (!game.move(uci)) return
     persist()
@@ -204,22 +285,32 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
       : conflict
         ? 'Партии на двух телефонах разошлись. Начните новую игру.'
         : '')
-    // После мата ссылку показываем тому, кто его поставил: друг мог не увидеть ход.
-    const waiting = link === 'offline' && !net.seatTaken && !conflict && !called && (!game.over || game.turn !== me)
+    // После конца партии ссылку показываем тому, кто её закончил: друг мог этого не увидеть.
+    const waiting = link === 'offline' && !net.seatTaken && !conflict && !called && (!game.over || last())
     screen?.hint(called ? 'Друг зовёт на реванш и уже ждёт'
-      : waiting && !already ? 'Друг не на связи. Закрой этот экран, чтобы отправить ему последний ход' : '')
+      : waiting && !already ? 'Друг не на связи. Закрой этот экран, чтобы отправить ему итог' : '')
     $('#rematch').hidden = !ended || !!screen || !game.over
     setText('#rematch', called ? 'Принять реванш' : 'Реванш')
-    $('#invite').hidden = !waiting
-    if (!waiting) return
+    const live = canMoveOn()
+    if (!live) sheet?.close()
+    $('#deal').hidden = !live || !game.moves.length
+    const question = live && asked()
+    $('#offer').hidden = !question
+    setText('#offer p', question ? 'Друг предлагает ничью' : '')
+    setText('#say', !live ? '' : offered() ? 'Ничья предложена, ждём ответа' : refusedAt === game.moves.length ? 'Друг отказался от ничьей' : '')
+    // Сначала ответ на ничью, потом ссылка: согласие попадёт в неё
+    $('#invite').hidden = !waiting || question
+    if (!waiting || question) return
     setText('#hint', !game.moves.length
       ? rematch
         ? `Реванш: теперь ты играешь ${me === 'w' ? 'белыми' : 'чёрными'}. Ждём друга, ему пришло приглашение. Если он уже вышел, отправь ссылку.`
         : 'Друг сканирует QR или открывает ссылку.'
+      : game.over ? 'Друг не на связи. Отправь ему ссылку, чтобы он увидел итог.'
+      : offered() ? 'Друг не на связи. Отправь ссылку, в ней твоё предложение ничьей.'
       : game.turn === me
         ? 'Партия сохранена. Можно ходить, друг увидит ход, когда вернётся.'
         : 'Друг не на связи. Можно отправить ему ход ссылкой.')
-    setText('#share', game.moves.length ? 'Отправить ход' : 'Отправить ссылку')
+    setText('#share', game.over ? 'Отправить итог' : game.moves.length && !offered() ? 'Отправить ход' : 'Отправить ссылку')
     const url = invite()
     if (url !== drawnFor) {
       drawnFor = url
@@ -229,6 +320,8 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     }
   }
   function update() {
+    // Друг сходил вместо ответа: это отказ
+    if (offer !== undefined && !game.over && !offered()) dropOffer()
     session.board?.render()
     status()
   }
@@ -242,6 +335,9 @@ function play(secret: string, me: Color, moves: string[], guest: boolean, confli
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="body" d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5z"/>${
       sound.on ? '<path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.6 6.8a7.4 7.4 0 0 1 0 10.4"/>' : '<path d="m15.6 9.6 4.8 4.8m0-4.8-4.8 4.8"/>'}</svg>`
   }
+  $('#deal').onclick = openDeal
+  $('#agree').onclick = () => finish('d')
+  $('#refuse').onclick = refuse
   speaker()
   $('#sound').onclick = () => { sound.toggle(); speaker() }
   $('#copy').onclick = async () => {

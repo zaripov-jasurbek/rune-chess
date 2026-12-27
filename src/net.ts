@@ -1,15 +1,21 @@
 import type {Color} from 'chess.js'
 import {joinRoom} from 'trystero'
+import {type End, isEnd} from './game'
 import {Relay, roomIdOf} from './relay'
 import {deviceId} from './store'
 
+/** Сдача, ничья и предложения ничьей: всё в счёте ходов, как в Table */
+export type Talk = {end?: End; offer?: number; declined?: number}
+
 /** Всегда шлём партию целиком: потерянное сообщение исправит следующее. */
-export type Hello = {id: string; device: string; since: number; color: Color; moves: string[]; bye?: true; again?: true}
+export type Hello = Talk & {id: string; device: string; since: number; color: Color; moves: string[]; bye?: true; again?: true}
 export type Link = 'direct' | 'relay' | 'offline'
+
+const isCount = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0)
 
 const isHello = (d: any): d is Hello =>
   !!d && typeof d.id === 'string' && typeof d.device === 'string' && typeof d.since === 'number' &&
-  (d.color === 'w' || d.color === 'b') && Array.isArray(d.moves) &&
+  (d.color === 'w' || d.color === 'b') && (d.end === undefined || isEnd(d.end)) && isCount(d.offer) && isCount(d.declined) && Array.isArray(d.moves) &&
   d.moves.length < 2000 && d.moves.every((m: unknown) => typeof m === 'string' && /^([a-h][1-8]){2}[qrbn]?$/.test(m))
 
 const DIRECT_BEAT = 4_000
@@ -51,6 +57,7 @@ export class Net {
       secret: string
       color: Color
       moves: () => readonly string[]
+      talk: () => Talk
       onHello: (h: Hello) => void
       onAgain: () => void
       onChange: () => void
@@ -122,7 +129,7 @@ export class Net {
   }
 
   #hello(): Hello {
-    return {id: this.id, device: this.device, since: this.since, color: this.opts.color, moves: [...this.opts.moves()]}
+    return {id: this.id, device: this.device, since: this.since, color: this.opts.color, moves: [...this.opts.moves()], ...this.opts.talk()}
   }
   #sendDirect() {
     if (this.#room && Object.keys(this.#room.getPeers()).length) this.#send?.(this.#hello())
@@ -142,9 +149,9 @@ export class Net {
     if (!isHello(data) || data.id === this.id) return
     if (data.bye) {
       this.#peers.delete(data.id)
-      if (data.again && data.color !== this.opts.color) {
-        this.opts.onHello(data) // последний ход мог не дойти
-        this.opts.onAgain()
+      if (data.color !== this.opts.color) {
+        this.opts.onHello(data) // последний ход или сдача могли не дойти
+        if (data.again) this.opts.onAgain()
       }
       this.opts.onChange()
       return

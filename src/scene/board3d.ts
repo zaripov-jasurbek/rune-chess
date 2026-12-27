@@ -133,7 +133,7 @@ export class Board3D implements BoardView {
 
     this.#sync()
     this.#shown = [...o.game.moves]
-    this.#heard = o.game.moves.length
+    this.#heard = this.#news()
     this.render()
     this.#input()
     this.#resize = new ResizeObserver(() => this.#layout())
@@ -313,6 +313,12 @@ export class Board3D implements BoardView {
   #stand(s: Statue, sq: Square) {
     const [x, z] = squareToXZ(sq)
     s.root.position.set(x, 0, z)
+  }
+
+  /** О чём звучать: новый ход или конец партии (сдача приходит без хода) */
+  #news() {
+    const {game} = this.o
+    return game.moves.length + (game.over ? 0.5 : 0)
   }
 
   render() {
@@ -568,9 +574,10 @@ export class Board3D implements BoardView {
     }
     // Шах загорается, когда ход доигран, а не до удара
     const check = game.check && !this.#moving
-    if (!this.#moving && !this.#hush && this.#heard !== game.moves.length) {
-      this.#heard = game.moves.length
-      const how = !game.over ? null : !game.check ? 'draw' : game.turn === this.o.me ? 'lost' : 'won'
+    if (!this.#moving && !this.#hush && this.#heard !== this.#news()) {
+      this.#heard = this.#news()
+      const end = game.ending()
+      const how = !end ? null : !end.winner ? 'draw' : end.winner === this.o.me ? 'won' : 'lost'
       if (how) this.#play(0, v => v.end(how))
       else if (game.check) this.#play(0, v => v.check())
     }

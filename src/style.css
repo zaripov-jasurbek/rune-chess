@@ -34,7 +34,7 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   background: linear-gradient(#24345fa6, #0a1024d9) 50%/calc(100% - 7px) calc(100% - 7px) no-repeat border-box, url('./menu/marble-b.webp') 50%/calc(100% - 7px) 300px no-repeat border-box;
   transition: filter .2s, transform .15s;
 }
-.side .primary, #rematch { color: #2b1903; text-shadow: 0 1px 0 #ffefc4b3; background-image: linear-gradient(#ffe9b5bf, #cf9d50d1), url('./menu/marble-w.webp'); }
+:is(.side, .more) .primary, #rematch { color: #2b1903; text-shadow: 0 1px 0 #ffefc4b3; background-image: linear-gradient(#ffe9b5bf, #cf9d50d1), url('./menu/marble-w.webp'); }
 :is(.side, .more) button:active, #rematch:active, .end .slab:active { transform: scale(.975); }
 @media (hover: hover) { :is(.side, .more) button:hover, #rematch:hover, .end .slab:hover, .promo .slab:hover { filter: brightness(1.15); } }
 /* Главный экран: кадр зала во весь экран, кнопки поверх */
@@ -149,12 +149,13 @@ header button { border: 0; background: none; padding: 0 4px; }
 #back { display: flex; align-items: center; gap: 9px; font: 700 20px/1 var(--title); color: #f3d596; }
 #back::before { content: ''; width: 9px; height: 9px; margin-left: 4px; border: solid #e0b45e; border-width: 0 0 2px 2px; transform: rotate(45deg); }
 #state { display: flex; align-items: center; gap: 2px; }
-#sound { position: relative; width: 44px; height: 44px; padding: 0; margin: 0 -6px 0 6px; flex: none; display: grid; place-items: center; color: #f3d596; }
+#sound, #deal { position: relative; width: 44px; height: 44px; padding: 0; margin: 0 -6px 0 6px; flex: none; display: grid; place-items: center; color: #f3d596; }
 /* Круглый медальон, как у недавних партий */
-#sound::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; border: 2px solid #c9994a; background: radial-gradient(circle at 50% 25%, #2c4374, #0a1020); box-shadow: inset 0 0 6px #000, 0 0 0 1px #000, 0 1px 6px #000c; }
+#sound::before, #deal::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; border: 2px solid #c9994a; background: radial-gradient(circle at 50% 25%, #2c4374, #0a1020); box-shadow: inset 0 0 6px #000, 0 0 0 1px #000, 0 1px 6px #000c; }
 #sound[aria-pressed=false]::before { border-color: #6d6047; }
-#sound svg { position: relative; width: 19px; height: 19px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-#sound .body { fill: currentColor; }
+:is(#sound, #deal) svg { position: relative; width: 19px; height: 19px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#deal { margin-right: 0; }
+:is(#sound, #deal) .body { fill: currentColor; }
 #sound[aria-pressed=false] { color: var(--muted); }
 /* На плоской доске звуков нет */
 .game:not(.full) #sound { display: none; }
@@ -165,6 +166,19 @@ header button { border: 0; background: none; padding: 0 4px; }
 #turn { text-align: center; font: 700 24px/1.25 var(--title); color: #f7e3b6; }
 #note { color: var(--red); padding: 0 16px; text-align: center; }
 #note:empty { display: none; }
+/* Ничья: предложение друга, мой вопрос и окно «Закончить партию» */
+#say { padding: 0 16px 10px; text-align: center; color: #e9c987; text-shadow: 0 1px 3px #000; }
+#say:empty { display: none; }
+#offer { padding: 10px 16px 14px; text-align: center; }
+#offer p { margin: 0 0 10px; font: 700 22px/1.2 var(--title); color: #f7e3b6; text-shadow: 0 1px 3px #000; }
+#offer .more { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.deal { position: fixed; inset: 0; z-index: 3; overflow-y: auto; display: grid; padding: 20px; background: radial-gradient(ellipse at 50% 50%, #05070ceb, #05070cb8); animation: end-in .2s both; }
+.deal .more { margin: auto; width: 100%; max-width: 340px; display: grid; gap: 10px; text-align: center; }
+.deal h2 { margin: 0; font: 700 clamp(26px, 8vw, 34px)/1.1 var(--title); color: #f3d596; text-shadow: 0 2px 8px #000; }
+.deal p { margin: 0 0 6px; }
+.deal p:empty { display: none; }
+.deal button { min-height: 56px; font-size: 21px; }
+.deal button:disabled { opacity: .45; cursor: default; }
 .board { position: relative; display: grid; grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr)); aspect-ratio: 1; user-select: none; -webkit-user-select: none; }
 .cell { position: relative; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 0; display: grid; place-items: center; }
 .cell.light { background: #6b675f; }

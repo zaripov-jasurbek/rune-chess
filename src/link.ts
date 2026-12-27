@@ -1,7 +1,11 @@
 import type {Color} from 'chess.js'
+import type {End} from './game'
 
-/** Приглашение: #1.<секрет комнаты>.<цвет получателя>[.<ходы>] */
-export type Invite = {secret: string; color: Color; moves: string[]}
+/**
+ * Приглашение: #1.<секрет комнаты>.<цвет получателя>[.<ходы>[.e<чем закончили> или .o<номер хода>]]
+ * offer: отправитель предлагает ничью, предложил после стольких ходов
+ */
+export type Invite = {secret: string; color: Color; moves: string[]; end?: End; offer?: number}
 
 const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const PROMO = '0qrbn'
@@ -34,8 +38,10 @@ export const newSecret = () => {
   return Array.from(bytes, b => ABC[b & 63]).join('')
 }
 
-export const makeHash = ({secret, color, moves}: Invite) =>
-  `#1.${secret}.${color}` + (moves.length ? `.${packMoves(moves)}` : '')
+export const makeHash = ({secret, color, moves, end, offer}: Invite) => {
+  const tail = end ? `.e${end}` : offer !== undefined ? `.o${offer}` : ''
+  return `#1.${secret}.${color}` + (moves.length || tail ? `.${packMoves(moves)}` : '') + tail
+}
 
 /** Код партии-реванша. Оба игрока получают его из кода нынешней, поэтому сойдутся без новой ссылки. */
 export const nextSecret = async (secret: string) => {
@@ -44,8 +50,11 @@ export const nextSecret = async (secret: string) => {
 }
 
 export const parseHash = (hash: string): Invite | null => {
-  const m = /^#1\.([\w-]{22})\.([wb])(?:\.([\w-]*))?$/.exec(hash)
+  const m = /^#1\.([\w-]{22})\.([wb])(?:\.([\w-]*)(?:\.(?:e([wbd])|o(\d{1,4})))?)?$/.exec(hash)
   if (!m) return null
   const moves = unpackMoves(m[3] ?? '')
-  return moves && {secret: m[1]!, color: m[2] as Color, moves}
+  return moves && {
+    secret: m[1]!, color: m[2] as Color, moves,
+    ...(m[4] && {end: m[4] as End}), ...(m[5] && {offer: Number(m[5])})
+  }
 }

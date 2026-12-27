@@ -1,6 +1,6 @@
 import {Chess} from 'chess.js'
 import {describe, expect, it} from 'vitest'
-import {Game, replay} from '../src/game'
+import {Game, offerStands, replay} from '../src/game'
 import {makeHash, newSecret, nextSecret, packMoves, parseHash, unpackMoves} from '../src/link'
 import {makeCipher} from '../src/relay'
 import {attack, turnTo, walk} from '../src/scene/acts'
@@ -146,6 +146,50 @@ describe('конец партии', () => {
     expect(play('g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8').ending()).toEqual({winner: null, reason: 'Позиция повторилась три раза'})
     expect(play('e2e3 a7a5 d1h5 a8a6 h5a5 h7h5 h2h4 a6h6 a5c7 f7f6 c7d7 e8f7 d7b7 d8d3 b7b8 d3h7 b8c8 f7g6 c8e6').ending()?.winner).toBeNull()
     expect(play('e2e4 f7f6 d1h5').ending()).toBeNull()
+  })
+  it('сдача и ничья заканчивают партию', () => {
+    const g = new Game(['e2e4'])
+    expect(g.finish('b')).toBe(true)
+    expect(g.ending()).toEqual({winner: 'w', reason: 'Чёрные сдались'})
+    expect(g.move('e7e5')).toBe(false)
+    expect(g.finish('w')).toBe(false)
+    expect(new Game(['e2e4'], 'd').ending()?.winner).toBeNull()
+    expect(new Game(MATE).finish('b')).toBe(false)
+  })
+  it('оба телефона видят один итог, в каком бы порядке ни шли сообщения', () => {
+    const ends = [undefined, 'w', 'b', 'd'] as const
+    for (const x of ends) for (const y of ends) {
+      const a = new Game(['e2e4'], x)
+      const b = new Game(['e2e4', 'e7e5'], y)
+      const [am, ae] = [[...a.moves], a.end]
+      a.merge(b.moves, b.end)
+      b.merge(am, ae)
+      expect([a.moves, a.end]).toEqual([b.moves, b.end])
+      expect(a.merge(b.moves, b.end)).toBe('same')
+    }
+    // Мат, который был в пути, главнее сдачи; чужую партию не заканчиваем
+    const g = new Game(MATE.slice(0, 3), 'b')
+    g.merge(MATE)
+    expect(g.ending()?.winner).toBe('b')
+    const other = new Game(['e2e4'])
+    expect(other.merge(['d2d4'], 'w')).toBe('conflict')
+    expect(other.over).toBe(false)
+  })
+  it('предложение ничьей живёт до ответного хода', () => {
+    expect([1, 2, 3].map(n => offerStands(1, 'w', n))).toEqual([true, false, false]) // белые, ход чёрных
+    expect([2, 3, 4].map(n => offerStands(2, 'w', n))).toEqual([true, true, false]) // белые перед своим ходом
+    expect([1, 2, 3].map(n => offerStands(1, 'b', n))).toEqual([true, true, false])
+    expect(offerStands(undefined, 'w', 1)).toBe(false)
+    expect(offerStands(5, 'w', 1)).toBe(false)
+  })
+  it('итог и предложение ничьей помещаются в ссылку', () => {
+    const secret = newSecret()
+    for (const extra of [{end: 'w'}, {end: 'd'}, {offer: 0}, {offer: 12}] as const)
+      for (const moves of [[], ['e2e4']]) {
+        const invite = {secret, color: 'b' as const, moves, ...extra}
+        expect(parseHash(makeHash(invite))).toEqual(invite)
+      }
+    for (const tail of ['.ex', '.o', '.o1x', '.ew.o1']) expect(parseHash(`#1.${secret}.w.${tail}`)).toBeNull()
   })
   it('реванш у обоих ведёт в одну новую партию', async () => {
     const secret = newSecret()

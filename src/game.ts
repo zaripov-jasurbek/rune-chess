@@ -16,18 +16,34 @@ export const replay = (moves: readonly string[]): Chess | null => {
   }
 }
 
+/** Партию закончили сами: w или b значит, что эта сторона сдалась, d это ничья по соглашению */
+export type End = 'w' | 'b' | 'd'
+export const isEnd = (e: unknown): e is End => e === 'w' || e === 'b' || e === 'd'
+
+/**
+ * Ничью предложила сторона by, когда было сделано offer ходов. Предложение живёт,
+ * пока соперник не ответит своим ходом: ход вместо ответа это отказ.
+ */
+export const offerStands = (offer: number | undefined, by: Color, moves: number) => {
+  if (offer === undefined || offer > moves) return false
+  const reply = offer % 2 === (by === 'w' ? 1 : 0) ? offer : offer + 1 // номер ответного хода соперника
+  return moves <= reply
+}
+
 export type Merge = 'same' | 'updated' | 'behind' | 'conflict' | 'illegal'
 
 /** Партия: список ходов, из которого однозначно следует позиция. */
 export class Game {
   #chess = new Chess()
   #moves: string[] = []
+  #end: End | undefined
 
-  constructor(moves: readonly string[] = []) {
+  constructor(moves: readonly string[] = [], end?: End) {
     const chess = replay(moves)
     if (!chess) throw new Error('Недопустимая последовательность ходов')
     this.#chess = chess
     this.#moves = [...moves]
+    this.#end = end
   }
 
   get moves(): readonly string[] {
@@ -37,7 +53,17 @@ export class Game {
     return this.#chess.turn()
   }
   get over() {
-    return this.#chess.isGameOver()
+    return !!this.#end || this.#chess.isGameOver()
+  }
+  get end() {
+    return this.#end
+  }
+
+  /** Сдача или ничья по соглашению */
+  finish(end: End): boolean {
+    if (this.over) return false
+    this.#end = end
+    return true
   }
   get check() {
     return this.#chess.isCheck()
@@ -71,8 +97,17 @@ export class Game {
   /**
    * Сверка с ходами соперника. Принимаем только законное продолжение своей
    * партии, поэтому повторы и сообщения не по порядку безопасны.
+   * Ход, сделанный в тот же миг, когда друг сдался, тоже принимаем: иначе позиции разойдутся.
    */
-  merge(remote: readonly string[]): Merge {
+  merge(remote: readonly string[], end?: End): Merge {
+    const r = this.#mergeMoves(remote)
+    if (!end || r === 'conflict' || r === 'illegal') return r
+    // Закончили одновременно и по-разному: оба телефона выбирают одно и то же, ничья главнее
+    if (this.#end && 'wbd'.indexOf(this.#end) >= 'wbd'.indexOf(end)) return r
+    this.#end = end
+    return 'updated'
+  }
+  #mergeMoves(remote: readonly string[]): Merge {
     const common = Math.min(remote.length, this.#moves.length)
     for (let i = 0; i < common; i++) if (remote[i] !== this.#moves[i]) return 'conflict'
     if (remote.length === common)
@@ -88,7 +123,10 @@ export class Game {
   ending(): {winner: Color | null; reason: string} | null {
     const c = this.#chess
     if (c.isCheckmate()) return {winner: other(c.turn()), reason: `Мат на ${Math.ceil(this.#moves.length / 2)}-м ходу`}
-    if (!c.isGameOver()) return null
+    if (!c.isGameOver()) {
+      if (this.#end === 'd') return {winner: null, reason: 'По соглашению'}
+      return this.#end ? {winner: other(this.#end), reason: this.#end === 'w' ? 'Белые сдались' : 'Чёрные сдались'} : null
+    }
     const reason = c.isStalemate() ? 'Пат: ходить нечем, но шаха нет'
       : c.isInsufficientMaterial() ? 'Не хватает фигур для мата'
       : c.isThreefoldRepetition() ? 'Позиция повторилась три раза'
@@ -103,6 +141,8 @@ export class Game {
     if (c.isInsufficientMaterial()) return 'Ничья: не хватает фигур для мата'
     if (c.isThreefoldRepetition()) return 'Ничья: троекратное повторение'
     if (c.isDraw()) return 'Ничья: 50 ходов без взятий'
+    if (this.#end === 'd') return 'Ничья по соглашению'
+    if (this.#end) return this.#end === 'w' ? 'Белые сдались' : 'Чёрные сдались'
     return null
   }
 }

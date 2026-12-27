@@ -1,15 +1,25 @@
 import type {Color} from 'chess.js'
-import {replay} from './game'
+import {type End, isEnd, replay} from './game'
+
+/** Ходы и всё, о чём договорились: конец партии и предложения ничьей (после скольких ходов) */
+export type Table = {
+  moves: string[]
+  end?: End
+  /** Моё предложение, последнее предложение друга и последнее, от которого я отказался */
+  offer?: number
+  theirs?: number
+  declined?: number
+}
 
 /** guest: пришёл по ссылке, и адрес страницы хранит его собственный цвет */
-export type Saved = {secret: string; color: Color; moves: string[]; guest: boolean; at: number}
+export type Saved = Table & {secret: string; color: Color; guest: boolean; at: number}
 
 const PREFIX = 'rune-chess:'
 
 export const load = (secret: string): Saved | null => {
   try {
     const g = JSON.parse(localStorage.getItem(PREFIX + secret) ?? 'null')
-    return g && (g.color === 'w' || g.color === 'b') && Array.isArray(g.moves) && replay(g.moves) ? g : null
+    return g && (g.color === 'w' || g.color === 'b') && Array.isArray(g.moves) && replay(g.moves) && (g.end === undefined || isEnd(g.end)) ? g : null
   } catch {
     return null
   }
