@@ -11,7 +11,8 @@ import {Grade} from './grade'
 import {reflections} from './shine'
 import {sound, type Voices} from '../sound'
 import {Dust, Grit, Sparks} from './particles'
-import {resolveTap, squareToXZ, xzToSquare} from './pick'
+import {Meter} from './meter'
+import {nearestStatue, resolveTap, squareToXZ, xzToSquare} from './pick'
 import {Debris} from './shatter'
 import {runeTexture} from './stone'
 import {LOOK, Statue, StatueFactory} from './statues'
@@ -27,7 +28,8 @@ const FOV = 30
 /** Как высоко фигура поднимает руку с оружием, закрываясь от удара */
 const GUARD = {k: 1.5, q: 1.2, b: 0.45, n: 0.5, r: 0, p: 1.3} as const
 const FLINT = new THREE.Color(1, 0.86, 0.7)
-const PITCH = 1.03 // около 59° над горизонтом: высокие фигуры меньше закрывают задних
+/** Камера над горизонтом: около 59°, а на телефоне 65°, чтобы задний ряд не закрывал пешек. Место по высоте там есть */
+const PITCH = {wide: 1.03, tall: 1.134}
 
 export class Board3D implements BoardView {
   readonly el = document.createElement('div')
@@ -92,6 +94,7 @@ export class Board3D implements BoardView {
   #insets = {top: 0, bottom: 0}
   #abort = new AbortController()
   #resize: ResizeObserver
+  #meter: Meter | null = null
   #calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   /** Среднее время кадра в мс, для проверки скорости. */
   frameMs = 0
@@ -156,7 +159,35 @@ export class Board3D implements BoardView {
     this.#resize = new ResizeObserver(() => this.#layout())
     this.#resize.observe(this.el)
     this.#warm()
+    if (o.meter) this.#meter = this.#makeMeter()
     this.#raf = requestAnimationFrame(this.#frame)
+  }
+
+  /** Счётчик кадров и проверка, какая часть картинки дороже всего (адрес с ?fps) */
+  #makeMeter() {
+    const sharp = (k: number) => {
+      this.#renderer.setPixelRatio(k)
+      this.#composer.setPixelRatio(k)
+      this.#bloom.setSize((this.el.clientWidth * k) / 2, (this.el.clientHeight * k) / 2)
+    }
+    const smooth = (samples: number) => {
+      for (const t of [this.#composer.renderTarget1, this.#composer.renderTarget2]) {
+        t.samples = samples
+        t.dispose()
+      }
+    }
+    const figures = (on: boolean) => { for (const s of this.#statues.values()) s.root.visible = on }
+    const meter = new Meter(this.#renderer, [
+      ['как сейчас', () => () => {}],
+      ['без новых теней', () => { meter.shadows = false; return () => { meter.shadows = true } }],
+      ['без свечения', () => { this.#bloom.enabled = false; return () => { this.#bloom.enabled = true } }],
+      ['без сглаживания', () => { smooth(0); return () => smooth(4) }],
+      ['чёткость 1', () => { sharp(1); return () => sharp(this.#ratio) }],
+      ['без фигур', () => { figures(false); return () => figures(true) }],
+      ['без зала', () => { this.#temple.hall.visible = false; return () => { this.#temple.hall.visible = true } }]
+    ])
+    this.el.append(meter.el)
+    return meter
   }
 
   // ---------- вид ----------
@@ -179,13 +210,18 @@ export class Board3D implements BoardView {
     this.#aim()
   }
 
+  get #pitch() {
+    return this.el.clientHeight > this.el.clientWidth ? PITCH.tall : PITCH.wide
+  }
+
   #aim() {
     const w = this.el.clientWidth
     const h = this.el.clientHeight
+    const pitch = this.#pitch
     const free = Math.max(120, h - this.#insets.top - this.#insets.bottom)
     const side = this.o.me === 'w' ? 0 : Math.PI
     const dir = new THREE.Vector3(
-      Math.sin(side + this.#yaw) * Math.cos(PITCH), Math.sin(PITCH), Math.cos(side + this.#yaw) * Math.cos(PITCH))
+      Math.sin(side + this.#yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(side + this.#yaw) * Math.cos(pitch))
     // Подбираем расстояние, при котором рама доски и головы статуй видны целиком.
     const tan = Math.tan((FOV * Math.PI) / 360)
     const right = new THREE.Vector3(dir.z, 0, -dir.x).normalize()
@@ -229,7 +265,7 @@ export class Board3D implements BoardView {
       // Начинаем низко и сбоку, между колоннами, и поднимаемся по дуге к своему месту
       const e = ease(this.#intro)
       const turn = (this.o.me === 'w' ? 0 : Math.PI) + this.#yaw + 1.05 * e
-      const high = PITCH - 0.62 * e
+      const high = this.#pitch - 0.62 * e
       dir = new THREE.Vector3(Math.sin(turn) * Math.cos(high), Math.sin(high), Math.cos(turn) * Math.cos(high))
       dist *= 1 - 0.34 * e
     }
@@ -248,7 +284,7 @@ export class Board3D implements BoardView {
     const busy = this.#tweens.size > 0 || this.#intro > 0 || this.#yaw !== 0 || this.#zoom.k > 0 || this.#shake > 0 || this.#debris.alive || this.#dust.object.visible || this.#grit.object.visible || this.#wisps.object.visible
     const gap = now - this.#last
     // В покое хватает 30 кадров: телефон меньше греется.
-    if (!busy && gap < 30) return
+    if (!busy && !this.#meter?.testing && gap < 30) return
     this.#last = now
     let dt = Math.min(gap / 1000, 0.1)
     if (this.#intro) {
@@ -271,7 +307,9 @@ export class Board3D implements BoardView {
     }
     this.#time += dt
     this.frameMs += (gap - this.frameMs) * 0.05
-    if (busy) this.#adapt(gap)
+    if (this.#meter?.testing) this.#renderer.shadowMap.needsUpdate = this.#meter.shadows
+    else if (busy) this.#adapt(gap)
+    this.#meter?.frame(gap, busy, this.#ratio)
 
     for (const t of this.#tweens) {
       t.t += dt
@@ -813,27 +851,16 @@ export class Board3D implements BoardView {
       ((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2), this.#camera)
     const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
     const floor = p && xzToSquare(p.x, p.z)
-    // Вместо точной формы статуи берём два простых столбика: быстрее и легче попасть пальцем.
-    let statue: Square | null = null
-    let near = Infinity
-    const hit = new THREE.Vector3()
-    for (const [sq, s] of this.#statues) {
-      const {x, z} = s.root.position
-      // Широкий низ и узкий верх. Крест, лучи короны и верх митры не считаем: они закрывают пешку впереди.
-      const h = Math.min(this.#factory.shape(s.type).height * s.size, 1.45)
-      for (const [r, y0, y1] of [[0.36, 0, 0.28], [0.17, 0.28, h]] as const) {
-        const b = new THREE.Box3(new THREE.Vector3(x - r, y0, z - r), new THREE.Vector3(x + r, y1, z + r))
-        if (!ray.ray.intersectBox(b, hit)) continue
-        const d = hit.distanceTo(ray.ray.origin)
-        if (d < near) {
-          near = d
-          statue = sq
-        }
-      }
-    }
     const {game, me} = this.o
     const mine = (s: Square) => game.piece(s)?.color === me
     const options = this.#selected ? game.targets(this.#selected) : []
+    const near = [...this.#statues].map(([sq, s]) => ({sq, x: s.root.position.x, z: s.root.position.z, height: this.#factory.shape(s.type).height * s.size}))
+    // Точки ходов соревнуются с фигурами: иначе высокая фигура перехватит касание по клетке за ней
+    for (const sq of new Set(options.map(m => m.to))) {
+      const [x, z] = squareToXZ(sq)
+      if (!this.#statues.has(sq)) near.push({sq, x, z, height: 0})
+    }
+    const statue = nearestStatue(this.#camera, {w: box.width, h: box.height}, clientX - box.left, clientY - box.top, near)
     const sq = resolveTap(floor, statue, new Set(options.map(m => m.to)), mine)
     const move = options.filter(m => m.to === sq)
     if (this.#selected && move.length) {

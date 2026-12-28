@@ -17,6 +17,10 @@ const relayOnly = query.has('relay')
 const flat = query.has('flat')
 const page = location.origin + location.pathname + (relayOnly ? '?relay' : flat ? '?flat' : '')
 
+/** Адрес у себя помнит и счётчик кадров, в приглашение он не попадает */
+const meter = query.has('fps')
+const here = page + (meter ? (page.includes('?') ? '&fps' : '?fps') : '')
+
 /** 3D загружаем отдельно, чтобы меню открывалось сразу. */
 const makeBoard = async (o: BoardOptions): Promise<BoardView> => {
   if (!flat)
@@ -52,7 +56,7 @@ const describe = ({color, moves, end}: Saved): Recent => ({
 
 function home(note = '') {
   leave()
-  history.replaceState(null, '', page)
+  history.replaceState(null, '', here)
   // Нетронутую партию показываем одну, последнюю: остальные это случайные нажатия, они вытесняли бы настоящие
   const games = recent().filter((g, i, all) => g.moves.length || i === all.findIndex(x => !x.moves.length)).slice(0, 3)
   app.innerHTML = homeHtml(games.map(describe), note)
@@ -96,7 +100,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
   persist()
   // В адресе остаётся ссылка с цветом соперника: её безопасно переслать.
   // У гостя адрес свой, чтобы «Открыть в Safari» из Telegram сохранило место.
-  history.replaceState(null, '', page + makeHash({secret, color: guest ? me : other(me), moves: []}))
+  history.replaceState(null, '', here + makeHash({secret, color: guest ? me : other(me), moves: []}))
 
   /** Моё предложение ничьей ждёт ответа */
   const offered = () => !game.over && offerStands(offer, me, game.moves.length)
@@ -264,7 +268,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     update()
   }
   const session: NonNullable<typeof current> = {net, stop, board: null}
-  void makeBoard({game, me, canMove, onMove, onEnd, intro: !game.over}).then(board => {
+  void makeBoard({game, me, canMove, onMove, onEnd, intro: !game.over, meter}).then(board => {
     if (signal.aborted) return board.dispose()
     session.board = board
     $('#slot').replaceChildren(board.el)

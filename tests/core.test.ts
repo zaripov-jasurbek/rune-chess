@@ -6,7 +6,8 @@ import {makeHash, newSecret, nextSecret, packMoves, parseHash, unpackMoves} from
 import {makeCipher} from '../src/relay'
 import {attack, fall, FALL, fallWay, turnTo, walk} from '../src/scene/acts'
 import index from '../src/sound.json'
-import {resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
+import * as THREE from 'three'
+import {nearestStatue, resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
 const MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4']
 
@@ -102,6 +103,30 @@ describe('касание', () => {
     expect(resolveTap('e3', 'e2', new Set(['e3'] as const), mine)).toBe('e3')
     expect(resolveTap('d8', 'd7', new Set(['d7'] as const), mine)).toBe('d7')
     expect(resolveTap('a5', null, none, mine)).toBe('a5')
+  })
+  it('берёт пешку второго ряда за видимую часть, а задний ряд не теряется', () => {
+    const size = {w: 412, h: 760}
+    const camera = new THREE.PerspectiveCamera(30, size.w / size.h, 1, 80)
+    camera.position.set(0, Math.sin(1.134), Math.cos(1.134)).multiplyScalar(33)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    const heights = {p: 0.9, r: 1.1, n: 1.25, b: 1.45, q: 1.7, k: 2}
+    const all = [...'abcdefgh'].flatMap((f, i) => {
+      const [x, z] = squareToXZ((f + '1') as 'a1')
+      return [{sq: (f + '1') as 'a1', x, z, height: heights['rnbqkbnr'[i] as 'r']}, {sq: (f + '2') as 'a1', x, z: z - 1, height: heights.p}]
+    })
+    const tap = (x: number, y: number, z: number, dx = 0) => {
+      const v = new THREE.Vector3(x, y, z).project(camera)
+      return nearestStatue(camera, size, ((v.x + 1) / 2) * size.w + dx, ((1 - v.y) / 2) * size.h, all)
+    }
+    for (const s of all) for (const dx of [-8, 0, 8]) // палец чуть мимо
+      for (const y of s.sq[1] === '2' ? [0.6, 0.8] : [0.1, 0.5, 0.8]) expect(tap(s.x, y, s.z, dx), `${s.sq} ${y} ${dx}`).toBe(s.sq)
+    expect(tap(0, 0, -2)).toBe(null)
+    // Ферзь на d5 под боем, а пойти хотят на пустую d6 за ним
+    const [x, z] = squareToXZ('d5')
+    all.push({sq: 'd5' as 'a1', x, z, height: 1.7}, {sq: 'd6' as 'a1', x, z: z - 1, height: 0})
+    expect(tap(x, 0, z - 1)).toBe('d6')
+    expect(tap(x, 0.7, z)).toBe('d5')
   })
 })
 

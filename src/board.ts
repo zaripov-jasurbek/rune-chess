@@ -14,6 +14,8 @@ export type BoardOptions = {
   onMove: (uci: string) => void
   /** Показать пролёт камеры через зал */
   intro?: boolean
+  /** Показать счётчик кадров */
+  meter?: boolean
   /** Партия окончена и последний ход доигран. Может прийти не один раз */
   onEnd?: () => void
 }

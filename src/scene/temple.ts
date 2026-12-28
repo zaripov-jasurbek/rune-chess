@@ -75,6 +75,10 @@ export class Temple {
     this.#embers = this.#makeEmbers()
   }
 
+  get hall() {
+    return this.#hall.root
+  }
+
   #board(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer) {
     const table = makeTable(me, env, renderer)
     table.name = 'доска'

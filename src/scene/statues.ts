@@ -197,8 +197,8 @@ const king = (): Shape => ({
 
 const BUILD = {p: pawn, r: rook, n: knight, b: bishop, q: queen, k: king}
 
-/** Во сколько раз увеличить лепку. Рост на доске: пешка 0.8, ладья 1.1, конь 1.25, слон 1.45, ферзь 1.7, король 2 клетки */
-export const SIZE: Record<PieceSymbol, number> = {p: 0.9, r: 1.04, n: 1.06, b: 1.01, q: 1.2, k: 1.17}
+/** Во сколько раз увеличить лепку. Рост на доске: пешка 0.9, ладья 1.1, конь 1.25, слон 1.45, ферзь 1.7, король 2 клетки */
+export const SIZE: Record<PieceSymbol, number> = {p: 1, r: 1.04, n: 1.06, b: 1.01, q: 1.2, k: 1.17}
 
 /** Крест короля и корона ферзя крупнее вылепленных: сверху фигуру узнают по ним. [откуда по высоте, вширь, вверх] */
 const CROWN: Partial<Record<PieceSymbol, readonly [from: number, wide: number, tall: number]>> = {k: [9.75 * CLAY, 1.5, 1.15], q: [8.55 * CLAY, 1.35, 1.15]}
@@ -220,8 +220,8 @@ const grounded = (g: G, height: number) => {
   const ao = g.getAttribute('aAo') as THREE.BufferAttribute
   for (let i = 0; i < p.count; i++) ao.setX(i, ao.getX(i) * (0.5 + 0.5 * THREE.MathUtils.smoothstep(p.getY(i), 0.08, height * 0.72)))
 }
-/** Чем важнее фигура, тем ярче на ней металл: пешка в тусклой бронзе, король в чистом золоте */
-const RICH: Record<PieceSymbol, number> = {p: 0.42, r: 0.6, n: 0.68, b: 0.75, q: 1, k: 1.08}
+/** Чем важнее фигура, тем ярче на ней металл: пешка в бронзе, король в чистом золоте */
+const RICH: Record<PieceSymbol, number> = {p: 0.6, r: 0.64, n: 0.68, b: 0.75, q: 1, k: 1.08}
 const CONTOUR = {w: 0x120a04, b: 0x0a1224} as const
 
 export const LOOK = {

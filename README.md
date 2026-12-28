@@ -18,4 +18,6 @@
 Команды: `npm run dev`, `npm test`, `npm run build`.
 Адрес с `?relay` отключает прямую связь, чтобы проверить запасной канал.
 
+Адрес с `?fps` показывает счётчик кадров; касание по нему проверяет, какая часть картинки дороже всего (`src/scene/meter.ts`).
+
 Публикация: GitHub Pages, источник "GitHub Actions" (`.github/workflows/pages.yml`).
