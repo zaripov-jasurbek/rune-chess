@@ -92,7 +92,8 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
 }
 
 /** Не загрузилась фигура: останется простая, игра не ломается. */
-export const loadFigures = async () => {
+export const loadFigures = async (onEach?: (done: number, all: number) => void) => {
+  let done = 0
   const out = new Map<string, THREE.BufferGeometry>()
   await Promise.all(SCULPTED.map(async name => {
     try {
@@ -100,6 +101,7 @@ export const loadFigures = async () => {
     } catch (e) {
       console.warn('Фигура не загрузилась', name, e)
     }
+    onEach?.(++done, SCULPTED.length)
   }))
   return out
 }

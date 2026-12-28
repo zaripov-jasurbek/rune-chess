@@ -1,5 +1,6 @@
 import type {Color, PieceSymbol, Square} from 'chess.js'
 import type {Game} from './game'
+import type {Progress} from './loading'
 import {pieceSvg} from './pieces'
 import {askPromotion} from './promo'
 
@@ -14,6 +15,8 @@ export type BoardOptions = {
   onMove: (uci: string) => void
   /** Показать пролёт камеры через зал */
   intro?: boolean
+  /** Рассказывать, как идёт подготовка. Тогда доска ждёт за экраном загрузки, пока не будет готова (ready) */
+  progress?: Progress
   /** Показать счётчик кадров */
   meter?: boolean
   /** Высокая графика не успевает: доску надо открыть заново, уже лёгкую */
@@ -26,6 +29,8 @@ export type BoardOptions = {
 export interface BoardView {
   readonly el: HTMLElement
   render(): void
+  /** Всё нарисовано хотя бы раз, можно показывать */
+  ready?(): Promise<void>
   setInsets?(top: number, bottom: number): void
   dispose(): void
 }

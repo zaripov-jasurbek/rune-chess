@@ -9,6 +9,7 @@ import {type Act, attack, type Cue, FALL, fall, fallWay, heading, turnTo, walk} 
 import {loadFigures} from './figure'
 import {Grade} from './grade'
 import {reflections} from './shine'
+import {painted} from '../loading'
 import {sound, type Voices} from '../sound'
 import {Dust, Grit, Sparks} from './particles'
 import {chipName, graphics, markSlow, Pace, nextSharp, setSharp, STEP, wantLite} from './level'
@@ -22,6 +23,8 @@ import {Temple} from './temple'
 import {Footing, Scars, Wisps} from './traces'
 
 type Tween = {t: number; time: number; step: (k: number) => void; end?: () => void}
+/** Подготовка за экраном загрузки: warm делает шаг и отвечает, сколько готово */
+type Opening = {warm: () => number; done: () => void}
 type Mark = 'select' | 'move' | 'capture' | 'last' | 'check'
 
 const ease = (k: number) => k * k * (3 - 2 * k)
@@ -73,6 +76,8 @@ export class Board3D implements BoardView {
   #fit = {dir: new THREE.Vector3(), dist: 20, mid: 0}
   /** Пролёт камеры к доске в начале: от 1 до 0 */
   #intro = 0
+  /** Доска ещё за экраном загрузки: рисуем, но время в ней стоит */
+  #opening: Opening | null = null
   /** Поверженный король и его клинок */
   #fallen: Statue | null = null
   #blade: THREE.Mesh | null = null
@@ -105,7 +110,14 @@ export class Board3D implements BoardView {
   frameMs = 0
 
   static async open(o: BoardOptions) {
-    return new Board3D(o, await loadFigures())
+    const say = o.progress
+    say?.(0.15, 'Достаю фигуры')
+    const figures = await loadFigures((done, all) => say?.(0.15 + 0.45 * (done / all), `Достаю фигуры: ${done} из ${all}`))
+    if (say) {
+      say(0.65, 'Расставляю фигуры')
+      await painted()
+    }
+    return new Board3D(o, figures)
   }
 
   private constructor(private o: BoardOptions, figures: Awaited<ReturnType<typeof loadFigures>>) {
@@ -166,9 +178,18 @@ export class Board3D implements BoardView {
     this.#input()
     this.#resize = new ResizeObserver(() => this.#layout())
     this.#resize.observe(this.el)
-    this.#warm()
+    const warm = this.#warm()
+    if (o.progress) this.#opening = {warm, done: () => {}}
+    else setTimeout(function next() { if (warm() < 1) setTimeout(next, 120) }, 600)
     if (o.meter) this.#meter = this.#makeMeter()
     this.#raf = requestAnimationFrame(this.#frame)
+  }
+
+  ready() {
+    return new Promise<void>(done => {
+      if (this.#opening) this.#opening.done = done
+      else done()
+    })
   }
 
   /** Счётчик кадров и проверка, какая часть картинки дороже всего (адрес с ?fps) */
@@ -299,6 +320,7 @@ export class Board3D implements BoardView {
     // В покое хватает 30 кадров: телефон меньше греется.
     if (!busy && !this.#meter?.testing && gap < 30) return
     this.#last = now
+    if (this.#opening) return this.#prepare(this.#opening)
     let dt = Math.min(gap / 1000, 0.3) // меньше нельзя: на медленном телефоне бой растянулся бы
     if (this.#intro) {
       this.#intro = Math.max(0, this.#intro - dt / 2.8)
@@ -375,6 +397,19 @@ export class Board3D implements BoardView {
     this.#draw(dt)
     eye.x += sx
     eye.y += sy
+  }
+
+  /** Первые кадры самые долгие: видеочип готовит шейдеры. Прячем их и раскол фигур за экраном загрузки */
+  #prepare({warm, done}: Opening) {
+    if (!this.el.clientWidth) return
+    this.#temple.update(0, 0)
+    this.#footing.update(this.#statues.values(), this.#dying)
+    this.#draw(0)
+    const part = warm()
+    this.o.progress?.(0.75 + 0.25 * part, 'Зажигаю огни')
+    if (part < 1) return
+    this.#opening = null
+    done()
   }
 
   /** Если кадры не успевают, упрощаем картинку, а не плавность */
@@ -977,9 +1012,9 @@ export class Board3D implements BoardView {
     }
   }
 
-  /** Первый удар не должен запинаться: шейдеры и куски готовим заранее, по одному виду за раз. */
+  /** Первый удар не должен запинаться: шейдеры и куски готовим заранее, по одному виду за раз. Каждый вызов делает шаг и отвечает, сколько готово */
   #warmed: Statue | null = null
-  #warm() {
+  #warm(): () => number {
     const s = (this.#warmed = this.#factory.make('p', 'w'))
     s.pose({x: 0, y: -60, z: 0, yaw: 0, pitch: 0, roll: 0, lean: 0, twist: 0, arm: 0, glow: 0})
     s.root.traverse(o => { o.frustumCulled = false })
@@ -998,8 +1033,8 @@ export class Board3D implements BoardView {
     this.#glow(99, 0, 0, 1, 1, this.#sparkColor.w)
     const types = ['p', 'n', 'b', 'r', 'q'] as const
     let i = 0
-    const next = () => {
-      if (this.#abort.signal.aborted) return
+    return () => {
+      if (this.#abort.signal.aborted || i === types.length) return 1
       if (!i) {
         if (!this.#tweens.size) this.#swing.object.visible = this.#flash.visible = false
         // Первый кадр рисует тени ещё без света, поэтому шейдер тени собираем ещё раз
@@ -1007,9 +1042,8 @@ export class Board3D implements BoardView {
         this.#renderer.shadowMap.needsUpdate = true
       } else s.root.visible = false // не удаляем: пока материал жив, шейдер не собирается заново на каждом ходу
       this.#factory.chunks(types[i++]!)
-      if (i < types.length) setTimeout(next, 120)
+      return i / types.length
     }
-    setTimeout(next, 600)
   }
 
   dispose() {

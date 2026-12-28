@@ -6,6 +6,7 @@ import {type EndScreen, showEnd} from './end'
 import {type End, Game, offerStands, other, replay} from './game'
 import {movesHtml, plateHtml, takenHtml} from './hud'
 import {graphicsText, homeHtml, lightHome, type Recent} from './home'
+import {painted, showLoading} from './loading'
 import {makeHash, newSecret, nextSecret, parseHash} from './link'
 import {Net, type Talk} from './net'
 import {sound} from './sound'
@@ -116,13 +117,13 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
   const invite = () => page + makeHash({secret, color: other(me), moves: [...game.moves], end: game.end, offer: offered() ? offer : undefined})
 
   app.innerHTML = `
-    <section class="game">
+    <section class="game${flat ? '' : ' full'}">
       <div id="top">
         <header><button id="back" aria-label="В меню">Меню</button><div id="state"><div id="link" role="status"></div><button id="deal" aria-label="Ничья или сдача" title="Ничья или сдача" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V3.5"/><path class="body" d="M6 4.5c4-2.6 7 2.4 12.5 0v8.6c-5.5 2.4-8.5-2.6-12.5 0z"/></svg></button><button id="sound" aria-label="Звук"></button></div></header>
         ${plateHtml('foe', other(me))}
         <div id="turn" role="status"></div>
       </div>
-      <div id="slot"><p id="loading">Открываю храм…</p></div>
+      <div id="slot"></div>
       <div id="bottom">
         <div id="note" role="alert"></div>
         <div id="say" role="status"></div>
@@ -276,12 +277,14 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
   const session: NonNullable<typeof current> = {net, stop, board: null}
   let panels: ResizeObserver | null = null
   signal.addEventListener('abort', () => panels?.disconnect())
-  const openBoard = (intro: boolean) => void makeBoard({game, me, canMove, onMove, onEnd, intro, meter, onSlow: relight}).then(board => {
+  const openBoard = async (intro: boolean, title: string) => {
+    const loading = showLoading($('#slot'), title)
+    await painted()
+    const board = await makeBoard({game, me, canMove, onMove, onEnd, intro, meter, onSlow: relight, progress: loading.progress})
     if (signal.aborted) return board.dispose()
     session.board = board
-    $('#slot').replaceChildren(board.el)
+    loading.under(board.el)
     $('.game').classList.toggle('full', !!board.setInsets)
-    if (board.setInsets) sound.enter()
     if (import.meta.env.DEV) Object.assign(window, {board, game})
     // Доска занимает весь экран и держится между панелями интерфейса.
     panels?.disconnect()
@@ -289,15 +292,18 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     panels.observe($('#top'))
     panels.observe($('#bottom'))
     update()
-  })
+    await board.ready?.()
+    if (signal.aborted) return
+    loading.close()
+    if (board.setInsets) sound.enter()
+  }
   /** Телефон не успевает: открываем ту же партию с лёгкой графикой */
   const relight = () => {
     session.board?.dispose()
     session.board = null
-    $('#slot').innerHTML = '<p id="loading">Настраиваю графику…</p>'
-    setTimeout(() => { if (!signal.aborted) openBoard(false) }, 60) // даём надписи появиться
+    void openBoard(false, 'Настраиваю графику')
   }
-  openBoard(!game.over)
+  void openBoard(!game.over, 'Открываю храм')
 
   /** Таблички игроков, взятые фигуры и список ходов */
   function plates() {

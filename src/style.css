@@ -241,10 +241,17 @@ header button { border: 0; background: none; padding: 0 4px; }
 #qr { width: 138px !important; height: 138px !important; border-radius: 6px; flex: none; box-shadow: 0 0 0 2px #7d5a22, 0 0 0 4px #e8c274, 0 0 0 5px #6b4a18, 0 4px 14px #000; }
 .side { flex: 1; display: grid; gap: 8px; }
 /* Пока строится зал, на экране тот же кадр, что в меню */
-#loading { position: relative; z-index: 1; text-align: center; font: 700 26px/1.4 var(--title); color: #f3d596; text-shadow: 0 1px 6px #000; padding: 32vh 0 0; margin: 0; animation: breathe 2.4s ease-in-out infinite; }
-#slot:has(#loading)::before { content: ''; position: fixed; inset: 0; background: linear-gradient(#05070ca6, #05070ccc), url('./menu/hall-tall.webp') 50% 0/cover #05070c; }
-.game:has(#loading) :is(#top, #bottom) { position: relative; z-index: 1; }
-@media (min-aspect-ratio: 1/1) { #slot:has(#loading)::before { background-image: linear-gradient(#05070ca6, #05070ccc), url('./menu/hall-wide.webp'); background-position: 50% 50%; } }
+#loading { position: fixed; inset: 0; display: grid; justify-items: center; align-content: start; gap: 14px; padding: 34vh 24px 0; text-align: center; color: #e9dcc0; text-shadow: 0 1px 6px #000; background: linear-gradient(#05070ca6, #05070ccc), url('./menu/hall-tall.webp') 50% 0/cover #05070c; transition: opacity .4s; }
+#loading.done { opacity: 0; pointer-events: none; }
+#loading h2 { margin: 0; font: 700 28px/1.3 var(--title); color: #f3d596; }
+#loading p { margin: 0; font-size: 16px; }
+/* Полоса растёт по мере подготовки, блик бежит всегда */
+#loading .bar { position: relative; width: min(280px, 74vw); height: 12px; overflow: hidden; border: 2px solid #c9994a; border-radius: 8px; background: #0a1020; box-shadow: 0 0 0 1px #000, 0 0 18px #ff9a2e40; }
+#loading .bar i { position: absolute; inset: 0; transform: scaleX(0); transform-origin: 0 50%; background: linear-gradient(#ffe3a0, #e0952f); transition: transform .35s ease-out; }
+#loading .bar b { position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, #fff0, #ffffffa6, #fff0); animation: load-glint 1.3s linear infinite; }
+@keyframes load-glint { from { transform: translateX(-110%); } to { transform: translateX(260%); } }
+.game:not(.full):has(#loading) :is(#top, #bottom) { position: relative; z-index: 1; }
+@media (min-aspect-ratio: 1/1) { #loading { background-image: linear-gradient(#05070ca6, #05070ccc), url('./menu/hall-wide.webp'); background-position: 50% 50%; } }
 
 /* 3D: доска на весь экран, интерфейс поверх */
 .game.full { position: fixed; inset: 0; display: block; padding: 0; align-self: stretch; }
