@@ -159,6 +159,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         outgoingLight += uRim * graze * graze * graze * open;` : ''}
         if (!(dot(outgoingLight, vec3(1.)) < 1e4)) outgoingLight = diffuseColor.rgb * .3;
         outgoingLight = clamp(outgoingLight, 0., .85);
+        ${ao && lite ? 'outgoingLight *= mix(.3, 1., smoothstep(1., .72, graze)); // тёмный край вместо отдельного контура' : ''}
         ${heat ? `// Скол помечен отрицательной долей металла (shatter.ts): раскалённые жилы гаснут последними
         float hot = smoothstep(-.3, -.9, vAo.z);
         outgoingLight += uHeat * hot * (.25 + 1.5 * smoothstep(.5, .7, sh));` : ''}

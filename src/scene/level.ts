@@ -3,6 +3,7 @@ export type Graphics = 'auto' | 'high' | 'lite'
 
 const CHOICE = 'rune-chess-graphics'
 const SLOW = 'rune-chess-slow'
+const SHARP = 'rune-chess-sharp'
 const read = (key: string) => {
   try {
     return localStorage.getItem(key)
@@ -28,6 +29,20 @@ export const setGraphics = (v: Graphics) => {
   // Выбрали «авто» заново: забываем старый вывод и меряем ещё раз
   slow = false
   write(SLOW, '')
+  setSharp(SHARPEST)
+}
+
+/** Чёткость лёгкой графики. Если телефон не успевал, следующая партия начнётся с меньшей, но на шаг выше прошлой: вдруг он был просто занят */
+const SHARPEST = 1.25
+export const STEP = 0.15
+let sharp = Math.min(SHARPEST, Math.max(0.8, Number(read(SHARP)) || SHARPEST))
+export const nextSharp = () => {
+  setSharp(Math.min(SHARPEST, sharp + STEP))
+  return sharp
+}
+export const setSharp = (v: number) => {
+  sharp = v
+  write(SHARP, String(v))
 }
 /** Высокая графика на этом телефоне не успевает: дальше сразу лёгкая */
 export const markSlow = () => {
@@ -41,11 +56,17 @@ export const weakChip = (name: string) =>
 
 export const wantLite = (chip: string) => choice === 'lite' || (choice === 'auto' && (slow || weakChip(chip)))
 
-/** Настоящее имя видеочипа, без версий драйвера */
-export const chipName = (gl: WebGLRenderingContext | WebGL2RenderingContext) => {
+let chip: string | null = null
+/** Настоящее имя видеочипа, без версий драйвера. Узнаём до создания доски: от него зависит, как её создавать */
+export const chipName = (): string => {
+  if (chip !== null) return chip
+  const gl = document.createElement('canvas').getContext('webgl2')
+  if (!gl) return (chip = '')
   const ext = gl.getExtension('WEBGL_debug_renderer_info')
   const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
-  return (/^ANGLE \([^,]+, ([^,(]+)/.exec(name)?.[1] ?? name).trim()
+  chip = (/^ANGLE \([^,]+, ([^,(]+)/.exec(name)?.[1] ?? name).trim()
+  gl.getExtension('WEBGL_lose_context')?.loseContext()
+  return chip
 }
 
 /**

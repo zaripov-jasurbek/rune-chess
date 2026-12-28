@@ -44,6 +44,8 @@ void main(){
   }
   float smoke = smoothstep(.45, .95, n(vec2(p.x * 2. + big, y * 2. - t * .55)) + .25) * smoothstep(.55, 1., y) * smoothstep(1.6, 1.05, y) * smoothstep(.75, .1, abs(p.x + big * .5));
   gl_FragColor = vec4(col * 1.25 + vec3(.018, .016, .02) * smoke, smoke * .32);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`
 
 const FIRE = {warm: 0xffcf7a, deep: 0xff5a10, light: 0xff7a2c}

@@ -66,6 +66,8 @@ void main(){
   float soot = smoothstep(.95, .1, r + (n(vAt * 4. + uSeed) - .5) * .5) * .5 * uPower;
   vec3 hot = mix(uColor, vec3(1.), .35 * cool) * line * cool * 1.5 + uColor * smoothstep(.8, 0., r) * cool * cool * .16;
   gl_FragColor = vec4(hot * uPower, max(line * .8, soot) * stay);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`
 
 const LIFE = 4.5
@@ -131,7 +133,10 @@ void main(){
   gl_Position = projectionMatrix * c;
 }`
 const WISP_FRAG = /* glsl */ `uniform sampler2D uMap; varying vec2 vUv; varying vec4 vTint;
-void main(){ gl_FragColor = vec4(vTint.rgb * texture2D(uMap, vUv).r * vTint.a, 1.); }`
+void main(){ gl_FragColor = vec4(vTint.rgb * texture2D(uMap, vUv).r * vTint.a, 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`
 
 /** Руны погибшей фигуры отрываются от камня и уходят вверх */
 export class Wisps {

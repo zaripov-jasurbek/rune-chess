@@ -34,6 +34,7 @@ const mist = () => {
 const FLAT_VERT = /* glsl */ `varying vec2 vUv; varying vec3 vAt;
 void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vAt = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`
 
+// tonemapping и colorspace в конце шейдеров нужны лёгкой графике: она рисует сразу на экран. В высокой они пустые
 /** Дно бездны: туман медленно закручивается вокруг скалы, в нём вспыхивают огоньки */
 const ABYSS = /* glsl */ `
 uniform sampler2D uMist; uniform float uTime; varying vec3 vAt;
@@ -58,6 +59,8 @@ void main(){
   float star = step(.93, h.x) * smoothstep(.13, 0., length(fract(g) - .3 - .4 * o)) * (.55 + .45 * sin(uTime * (1. + o.x * 2.) + h.x * 900.));
   col += vec3(.5, .85, 1.) * star;
   gl_FragColor = vec4(col * .5 * smoothstep(48., 20., r), 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`
 
 const PORTAL = /* glsl */ `
@@ -71,6 +74,8 @@ void main(){
   float swirl = smoothstep(.38, .72, n * .6 + m * .45);
   vec3 col = uColor * (swirl * (.35 + .9 * r) + .5 * smoothstep(.7, 1., r)) + mix(uColor, vec3(1.), .4) * .3 * smoothstep(.45, 0., r) * (.5 + swirl);
   gl_FragColor = vec4(col * smoothstep(1., .96, r), 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`
 
 /** Туман вокруг доски: стелется под рамой и редеет наружу */
@@ -177,6 +182,7 @@ export class Hall {
       ray.position.set(s * 2.75, 0.6, far * 9)
       ray.renderOrder = 2
       ray.name = 'лучи'
+      ray.visible = !lite
       this.root.add(ray)
     }
   }

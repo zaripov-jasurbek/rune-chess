@@ -266,6 +266,7 @@ export class Statue {
     const runes = new THREE.Mesh(shape.runes, this.#rune)
     this.#contour = new THREE.Mesh(shape.body, contourMaterial(CONTOUR[color], 0.014, this.#bend))
     this.#contour.renderOrder = -3.5
+    this.#contour.visible = !(shape.lite && shape.sculpted) // у лёгкой графики край темнит сам камень
     this.root.add(mesh, runes, this.#contour)
     // Сначала фигуры: они закрывают доску и зал, и закрытое не считается зря
     mesh.renderOrder = -4

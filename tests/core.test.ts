@@ -7,7 +7,7 @@ import {makeCipher} from '../src/relay'
 import {attack, fall, FALL, fallWay, turnTo, walk} from '../src/scene/acts'
 import index from '../src/sound.json'
 import * as THREE from 'three'
-import {Pace, weakChip} from '../src/scene/level'
+import {nextSharp, Pace, setSharp, weakChip} from '../src/scene/level'
 import {nearestStatue, resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
 const MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4']
@@ -136,6 +136,10 @@ describe('выбор графики', () => {
   it('узнаёт слабые чипы и не трогает сильные', () => {
     for (const n of ['Mali-G72', 'Mali-G68', 'Mali-G57 MC2', 'Mali-T830', 'Adreno (TM) 618', 'Adreno (TM) 506', 'PowerVR Rogue GE8320']) expect(weakChip(n), n).toBe(true)
     for (const n of ['Mali-G720', 'Mali-G710', 'Mali-G78', 'Adreno (TM) 740', 'Adreno (TM) 660', 'Apple GPU', 'NVIDIA GeForce RTX 2060']) expect(weakChip(n), n).toBe(false)
+  })
+  it('после неудачной партии чёткость понемногу возвращается', () => {
+    setSharp(0.8)
+    expect([1, 2, 3, 4].map(() => +nextSharp().toFixed(2))).toEqual([0.95, 1.1, 1.25, 1.25])
   })
   it('замечает телефон, где долгие все кадры, и прощает одну запинку', () => {
     expect(judge(Array(10).fill(250))).toContain(true) // 4 кадра в секунду, как на Galaxy A51

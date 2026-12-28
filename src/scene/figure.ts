@@ -13,6 +13,25 @@ export const SCULPTED = ['p', 'n', 'b', 'r', 'q', 'k'] as const
 /** Какой кусок списка треугольников рисовать: [начало, сколько] */
 export type Detail = Record<'full' | 'small' | 'shade' | 'lite', readonly [number, number]>
 
+/**
+ * Перекладывает вершины в порядке использования, сначала самых простых копий.
+ * Иначе простая копия берёт вершины вразброс, и слабый видеочип читает почти весь список.
+ */
+const packed = (g: THREE.BufferGeometry, order: readonly (readonly [number, number] | undefined)[]) => {
+  const index = g.index!.array
+  const n = g.getAttribute('position').count
+  const to = new Int32Array(n).fill(-1)
+  let next = 0
+  for (const span of order) if (span)
+    for (let i = span[0]; i < span[0] + span[1]; i++) if (to[index[i]!]! < 0) to[index[i]!] = next++
+  for (let i = 0; i < n; i++) if (to[i]! < 0) to[i] = next++
+  for (const a of Object.values(g.attributes) as THREE.BufferAttribute[]) {
+    const old = a.array.slice()
+    for (let i = 0; i < n; i++) for (let c = 0; c < a.itemSize; c++) a.array[to[i]! * a.itemSize + c] = old[i * a.itemSize + c]!
+  }
+  for (let i = 0; i < index.length; i++) index[i] = to[index[i]!]!
+}
+
 /** Разбирает файл из tools/sculpt (формат описан в mesh.mjs, функция encode). */
 export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
   const [n, m, va, ib] = new Uint32Array(data, 0, 4) as unknown as [number, number, number, number]
@@ -68,6 +87,7 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
   g.userData.detail = {full: spans[0]!, small: spans[1]?.[1] ? spans[1] : spans[0]!, shade: spans[2] ?? spans[0]!, lite: spans[3] ?? spans[0]!} satisfies Detail
   g.setDrawRange(...spans[0]!)
   g.setIndex(new THREE.BufferAttribute(n > 65535 ? wide : new Uint16Array(wide), 1))
+  packed(g, [spans[2], spans[3], spans[1], spans[0]])
   return g
 }
 

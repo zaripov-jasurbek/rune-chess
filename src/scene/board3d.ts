@@ -11,7 +11,7 @@ import {Grade} from './grade'
 import {reflections} from './shine'
 import {sound, type Voices} from '../sound'
 import {Dust, Grit, Sparks} from './particles'
-import {chipName, graphics, markSlow, Pace, wantLite} from './level'
+import {chipName, graphics, markSlow, Pace, nextSharp, setSharp, STEP, wantLite} from './level'
 import {Meter} from './meter'
 import {nearestStatue, resolveTap, squareToXZ, xzToSquare} from './pick'
 import {Debris} from './shatter'
@@ -35,8 +35,8 @@ const PITCH = {wide: 1.03, tall: 1.134}
 export class Board3D implements BoardView {
   readonly el = document.createElement('div')
   #renderer: THREE.WebGLRenderer
-  #composer: EffectComposer
-  #bloom: UnrealBloomPass
+  /** Свечение и цвет кадра. У лёгкой графики их нет: она рисует сразу на экран, так сглаживание почти бесплатно */
+  #post: {composer: EffectComposer; bloom: UnrealBloomPass} | null = null
   #shine: THREE.WebGLRenderTarget
   #scene = new THREE.Scene()
   #camera = new THREE.PerspectiveCamera(FOV, 1, 1, 80)
@@ -110,9 +110,9 @@ export class Board3D implements BoardView {
 
   private constructor(private o: BoardOptions, figures: Awaited<ReturnType<typeof loadFigures>>) {
     this.el.className = 'board3d'
-    const r = (this.#renderer = new THREE.WebGLRenderer({antialias: false, powerPreference: 'high-performance'}))
-    const lite = (this.#lite = wantLite(chipName(r.getContext())))
-    this.#ratio = Math.min(devicePixelRatio, lite ? 1.25 : 2)
+    const lite = (this.#lite = wantLite(chipName()))
+    const r = (this.#renderer = new THREE.WebGLRenderer({antialias: lite, powerPreference: 'high-performance'}))
+    this.#ratio = Math.min(devicePixelRatio, lite ? nextSharp() : 2)
     this.#shine = reflections(r)
     this.#factory = new StatueFactory(figures, this.#shine.texture, lite)
     r.setPixelRatio(this.#ratio)
@@ -150,14 +150,13 @@ export class Board3D implements BoardView {
     if (!lite) this.#scene.add(this.#lamp) // каждый источник считается в каждой точке кадра
     this.#lamp.position.set(0, 1, 0)
 
-    const target = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4})
-    this.#composer = new EffectComposer(r, target)
-    this.#composer.setPixelRatio(this.#ratio)
-    this.#bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.45, 0.9)
-    this.#composer.addPass(new RenderPass(this.#scene, this.#camera))
-    this.#bloom.enabled = !lite
-    this.#composer.addPass(this.#bloom)
-    this.#composer.addPass(new Grade())
+    if (!lite) {
+      const composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4}))
+      const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.45, 0.9)
+      for (const pass of [new RenderPass(this.#scene, this.#camera), bloom, new Grade()]) composer.addPass(pass)
+      this.#post = {composer, bloom}
+      this.#sharpen(this.#ratio)
+    }
 
     this.#intro = o.intro && !this.#calm ? 1 : 0
     this.#sync()
@@ -174,20 +173,21 @@ export class Board3D implements BoardView {
 
   /** Счётчик кадров и проверка, какая часть картинки дороже всего (адрес с ?fps) */
   #makeMeter() {
-    const sharp = (k: number) => {
-      this.#renderer.setPixelRatio(k)
-      this.#composer.setPixelRatio(k)
-      this.#bloom.setSize((this.el.clientWidth * k) / 2, (this.el.clientHeight * k) / 2)
+    const hide = (names: string[]) => () => {
+      const off: THREE.Object3D[] = []
+      this.#scene.traverse(o => { if (o.visible && names.includes(o.name)) off.push(o) })
+      for (const o of off) o.visible = false
+      return () => { for (const o of off) o.visible = true }
     }
-    const figures = (on: boolean) => { for (const s of this.#statues.values()) s.root.visible = on }
-    const meter = new Meter(`${chipName(this.#renderer.getContext())}, ${this.#lite ? 'лёгкая' : 'высокая'}`, [
+    const meter = new Meter(`${chipName()}, ${this.#lite ? 'лёгкая' : 'высокая'}`, [
       ['как сейчас', () => () => {}],
       ['без новых теней', () => { meter.shadows = false; return () => { meter.shadows = true } }],
-      ['без свечения', () => { const was = this.#bloom.enabled; this.#bloom.enabled = false; return () => { this.#bloom.enabled = was } }],
-      ['без сглаживания', () => { const was = this.#composer.renderTarget1.samples; this.#smooth(0); return () => this.#smooth(was) }],
-      ['чёткость 1', () => { sharp(1); return () => sharp(this.#ratio) }],
-      ['без фигур', () => { figures(false); return () => figures(true) }],
-      ['без зала', () => { this.#temple.hall.visible = false; return () => { this.#temple.hall.visible = true } }]
+      ['без фигур', hide(['фигуры'])],
+      ['без стражей', hide(['стражи'])],
+      ['без бездны', hide(['бездна', 'печать'])],
+      ['без зала', () => { this.#temple.hall.visible = false; return () => { this.#temple.hall.visible = true } }],
+      ['без доски', hide(['доска', 'скала'])],
+      ['чёткость 0.8', () => { this.#sharpen(0.8); return () => this.#sharpen(this.#ratio) }]
     ])
     this.el.append(meter.el)
     return meter
@@ -202,13 +202,23 @@ export class Board3D implements BoardView {
     this.#layout()
   }
 
+  #sharpen(k: number) {
+    this.#renderer.setPixelRatio(k)
+    this.#post?.composer.setPixelRatio(k)
+    this.#post?.bloom.setSize((this.el.clientWidth * k) / 2, (this.el.clientHeight * k) / 2)
+  }
+  #draw(dt: number) {
+    if (this.#post) this.#post.composer.render(dt)
+    else this.#renderer.render(this.#scene, this.#camera)
+  }
+
   #layout() {
     const w = this.el.clientWidth
     const h = this.el.clientHeight
     if (!w || !h) return
     this.#renderer.setSize(w, h)
-    this.#composer.setSize(w, h)
-    this.#bloom.setSize((w * this.#ratio) / 2, (h * this.#ratio) / 2)
+    this.#post?.composer.setSize(w, h)
+    this.#post?.bloom.setSize((w * this.#ratio) / 2, (h * this.#ratio) / 2)
     this.#camera.aspect = w / h
     this.#aim()
   }
@@ -362,28 +372,23 @@ export class Board3D implements BoardView {
     const eye = this.#camera.position
     eye.x -= sx
     eye.y -= sy
-    this.#composer.render(dt)
+    this.#draw(dt)
     eye.x += sx
     eye.y += sy
-  }
-
-  #smooth(samples: number) {
-    for (const t of [this.#composer.renderTarget1, this.#composer.renderTarget2]) {
-      t.samples = samples
-      t.dispose()
-    }
   }
 
   /** Если кадры не успевают, упрощаем картинку, а не плавность */
   #adapt(gap: number) {
     if (!this.#pace.add(gap)) return
     if (!this.#lite && graphics() === 'auto') this.#tired = true
-    else if (this.#ratio > 1) {
-      this.#ratio = Math.max(1, this.#ratio - 0.35)
-      this.#renderer.setPixelRatio(this.#ratio)
-      this.#composer.setPixelRatio(this.#ratio)
+    else {
+      const least = this.#lite ? 0.8 : 1
+      if (this.#ratio <= least) return
+      this.#ratio = Math.max(least, this.#ratio - (this.#lite ? STEP : 0.35))
+      if (this.#lite) setSharp(this.#ratio)
+      this.#sharpen(this.#ratio)
       this.#layout()
-    } else if (this.#composer.renderTarget1.samples) this.#smooth(0)
+    }
   }
 
   // ---------- партия ----------
@@ -908,7 +913,7 @@ export class Board3D implements BoardView {
   get stats() {
     this.#renderer.info.autoReset = false
     this.#renderer.info.reset()
-    this.#composer.render(0)
+    this.#draw(0)
     const {calls, triangles} = this.#renderer.info.render
     this.#renderer.info.autoReset = true
     return {calls, triangles, ratio: this.#ratio, frameMs: this.frameMs, squares: [...this.#statues].map(([q, s]) => q + s.color + s.type).sort()}
@@ -1030,9 +1035,9 @@ export class Board3D implements BoardView {
       m.dispose()
     }
     this.#wave.material.dispose()
-    this.#bloom.dispose()
+    this.#post?.bloom.dispose()
     this.#shine.dispose()
-    this.#composer.dispose()
+    this.#post?.composer.dispose()
     this.#renderer.dispose()
     this.#renderer.forceContextLoss()
   }

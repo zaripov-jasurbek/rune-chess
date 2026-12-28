@@ -35,6 +35,8 @@ void main(){
   float a = texture2D(uMap, vec2(p.x * c - p.y * s, p.x * s + p.y * c) + .5).a;
   // Верх клуба чуть светлее низа, свет сверху
   gl_FragColor = vec4(uColor * (1.15 - gl_PointCoord.y * .5), a * vAlpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`
 
 /** Каменная пыль: клубы быстро вылетают, вязнут в воздухе, расползаются и тают. */
