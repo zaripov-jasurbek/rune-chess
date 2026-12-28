@@ -1,5 +1,5 @@
 import {Chess} from 'chess.js'
-import {describe, expect, it} from 'vitest'
+import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {Game, offerStands, replay} from '../src/game'
 import {movesHtml, takenHtml} from '../src/hud'
 import {makeHash, newSecret, nextSecret, packMoves, parseHash, unpackMoves} from '../src/link'
@@ -7,7 +7,7 @@ import {makeCipher} from '../src/relay'
 import {attack, fall, FALL, fallWay, turnTo, walk} from '../src/scene/acts'
 import index from '../src/sound.json'
 import * as THREE from 'three'
-import {nextSharp, Pace, setSharp, weakChip} from '../src/scene/level'
+import {Ladder, markSlow, Pace, plan, RUNGS, setGraphics, settle} from '../src/scene/level'
 import {nearestStatue, resolveTap, squareToXZ, xzToSquare} from '../src/scene/pick'
 
 const MATE = ['f2f3', 'e7e5', 'g2g4', 'd8h4']
@@ -133,13 +133,83 @@ describe('касание', () => {
 
 describe('выбор графики', () => {
   const judge = (gaps: number[]) => { const p = new Pace(); return gaps.map(g => p.add(g)).filter(v => v !== null) }
-  it('узнаёт слабые чипы и не трогает сильные', () => {
-    for (const n of ['Mali-G72', 'Mali-G68', 'Mali-G57 MC2', 'Mali-T830', 'Adreno (TM) 618', 'Adreno (TM) 506', 'PowerVR Rogue GE8320']) expect(weakChip(n), n).toBe(true)
-    for (const n of ['Mali-G720', 'Mali-G710', 'Mali-G78', 'Adreno (TM) 740', 'Adreno (TM) 660', 'Apple GPU', 'NVIDIA GeForce RTX 2060']) expect(weakChip(n), n).toBe(false)
+  beforeEach(() => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v)})
+    setGraphics('auto')
+    return () => vi.unstubAllGlobals()
   })
-  it('после неудачной партии чёткость понемногу возвращается', () => {
-    setSharp(0.8)
-    expect([1, 2, 3, 4].map(() => +nextSharp().toFixed(2))).toEqual([0.95, 1.1, 1.25, 1.25])
+  /** Партия на телефоне, где кадр ступени r занимает cost(r) мс */
+  const play = (l: Ladder, cost: (r: number) => number, moves = 60) => {
+    let now = l.rung
+    for (let i = 0; i < moves; i++) {
+      l.moved()
+      if (l.ready) l.climb(r => { now = r }, () => cost(now))
+      expect(now).toBe(l.rung) // на экране всегда та ступень, что записана
+    }
+    return l.rung
+  }
+  it('незнакомый телефон начинает с лёгкой, высокая только после двух быстрых замеров', () => {
+    expect(plan()).toBe('probe')
+    expect(settle(35)).toBe(false) // слабый: остаёмся
+    expect(plan()).toBe('lite')
+    setGraphics('auto')
+    expect(settle(3)).toBe(true) // быстрый: примеряем высокую
+    expect(plan()).toBe('high')
+    expect(settle(9)).toBe(false)
+    expect(plan()).toBe('high')
+    setGraphics('auto')
+    settle(6)
+    expect(settle(22)).toBe(true) // высокая не потянула: назад к лёгкой
+    expect(plan()).toBe('lite')
+  })
+  it('поднимается по одной ступени за два хода и останавливается у предела', () => {
+    settle(18)
+    const l = new Ladder()
+    l.begin(18)
+    expect(l.rung).toBe(1)
+    expect(play(l, r => 12 + r * 2, 1)).toBe(1)
+    expect(play(l, r => 12 + r * 2, 1)).toBe(2)
+    expect(play(l, r => 12 + r * 2)).toBe(4) // пятая ступень заняла бы 22 мс
+    expect(new Ladder().rung).toBe(4) // следующая партия начинается отсюда
+  })
+  it('спускается, когда тормозит, и после двух неудач ступень больше не пробует', () => {
+    settle(18)
+    let l = new Ladder()
+    l.begin(18)
+    play(l, () => 10, 4)
+    expect(l.rung).toBe(3)
+    l.drop()
+    expect(play(l, () => 10)).toBe(2) // в этой партии выше не лезет
+    l = new Ladder()
+    expect(play(l, () => 10, 2)).toBe(3) // в новой пробует ещё раз
+    l.drop()
+    expect(play(new Ladder(), () => 10)).toBe(2)
+  })
+  it('с нижней ступени можно подняться в другой партии', () => {
+    settle(40)
+    new Ladder().begin(40)
+    for (let i = 0; i < 3; i++) new Ladder().drop()
+    expect(play(new Ladder(), () => 10, 2)).toBe(1)
+  })
+  it('с вершины лесенки снова примеряет высокую, но не после тормозов в партии', () => {
+    settle(9)
+    let l = new Ladder()
+    l.begin(9)
+    expect(play(l, () => 5)).toBe(RUNGS.length - 1)
+    expect(plan()).toBe('probe')
+    setGraphics('auto')
+    markSlow()
+    l = new Ladder()
+    play(l, () => 5)
+    expect(plan()).toBe('lite')
+  })
+  it('выбор игрока главнее замера', () => {
+    setGraphics('lite')
+    expect(play(new Ladder(), () => 1)).toBe(3)
+    expect(plan()).toBe('lite')
+    setGraphics('high')
+    expect(plan()).toBe('high')
   })
   it('замечает телефон, где долгие все кадры, и прощает одну запинку', () => {
     expect(judge(Array(10).fill(250))).toContain(true) // 4 кадра в секунду, как на Galaxy A51

@@ -80,6 +80,10 @@ export class Temple {
   get hall() {
     return this.#hall.root
   }
+  /** Туман и лучи в зале */
+  set air(on: boolean) {
+    this.#hall.air = on
+  }
 
   #board(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer, lite: boolean) {
     const table = makeTable(me, env, renderer)

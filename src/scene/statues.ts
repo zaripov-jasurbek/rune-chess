@@ -50,7 +50,7 @@ const solid = (g: G): G => {
 const COUNT = 12
 const SOLID_U = (0.5 - 0.12) / COUNT
 
-type Shape = {body: G; runes: G; height: number; sculpted?: true; lite?: boolean}
+type Shape = {body: G; runes: G; height: number; sculpted?: true; lite?: boolean; fine?: boolean}
 
 /** Лента рун на постаменте вылепленных фигур, размеры из tools/sculpt/parts.mjs */
 const clayBand = (type: PieceSymbol): [Pt, Pt] => {
@@ -278,7 +278,7 @@ export class Statue {
         const pixels = (shape.height * this.root.scale.y * r.domElement.height) / 2 / far
         const near = this.#moving || pixels > SMALL
         // У слабого телефона стоящие фигуры проще
-        shape.body.setDrawRange(...(shape.lite ? (near ? detail.small : detail.lite) : near ? detail.full : detail.small))
+        shape.body.setDrawRange(...(shape.lite && !shape.fine ? (near ? detail.small : detail.lite) : near ? detail.full : detail.small))
       }
       this.#contour.onBeforeRender = () => shape.body.setDrawRange(...detail.shade) // контуру, как и тени, нужен только силуэт
       mesh.onBeforeShadow = () => shape.body.setDrawRange(...detail.shade)
@@ -431,6 +431,13 @@ export class StatueFactory {
   #texture = runeTexture(7, COUNT)
   #body = {w: stone(this.#bodyLook.w), b: stone(this.#bodyLook.b)}
 
+  #fine = false
+  /** Подробные фигуры в лёгкой графике */
+  set fine(on: boolean) {
+    this.#fine = on
+    for (const s of this.#shapes.values()) s.fine = on
+  }
+
   shape(type: PieceSymbol) {
     let s = this.#shapes.get(type)
     if (s) return s
@@ -441,7 +448,7 @@ export class StatueFactory {
       grounded(body, body.boundingBox!.max.y)
       const runes = glowParts(type, band(clayBand(type)), SOLID_U)
       crowned(runes, type)
-      s = {body, runes, height: body.boundingBox!.max.y, sculpted: true, lite: this.lite}
+      s = {body, runes, height: body.boundingBox!.max.y, sculpted: true, lite: this.lite, fine: this.#fine}
     } else s = BUILD[type]()
     this.#shapes.set(type, s)
     return s

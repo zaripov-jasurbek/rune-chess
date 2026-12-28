@@ -116,6 +116,8 @@ export class Hall {
   #sealMat: THREE.MeshBasicMaterial
   #guards: Statue[] = []
   #bobs: Bob[] = []
+  /** Прозрачные слои на пол-экрана: туман и лучи */
+  #air: THREE.Object3D[] = []
   #still = new THREE.Matrix4()
   #lift = new THREE.Vector3()
 
@@ -137,7 +139,7 @@ export class Hall {
     haze.position.y = -0.95
     haze.name = 'туман'
     haze.renderOrder = 0.5 // под пламенем и лучами
-    haze.visible = !lite // прозрачный слой на пол-экрана
+    this.#air.push(haze)
     this.root.add(haze)
 
     // Печать над туманом: три кольца рун крутятся в разные стороны
@@ -182,7 +184,7 @@ export class Hall {
       ray.position.set(s * 2.75, 0.6, far * 9)
       ray.renderOrder = 2
       ray.name = 'лучи'
-      ray.visible = !lite
+      this.#air.push(ray)
       this.root.add(ray)
     }
   }
@@ -334,6 +336,10 @@ export class Hall {
     mesh.frustumCulled = false
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     this.#bobs.push({mesh, i, at, turn, size, root: at.clone(), phase, high})
+  }
+
+  set air(on: boolean) {
+    for (const o of this.#air) o.visible = on
   }
 
   update(time: number) {

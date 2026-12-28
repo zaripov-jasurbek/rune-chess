@@ -22,9 +22,9 @@ export class Meter {
   #undo: (() => void) | null = null
   #report: string[] = []
 
-  constructor(private about: string, private trials: readonly Trial[]) {
+  constructor(private about: () => string, private trials: readonly Trial[]) {
     this.el.className = 'meter'
-    this.el.textContent = this.about + '\nсделай ход или нажми для проверки'
+    this.el.textContent = this.about() + '\nсделай ход или нажми для проверки'
     this.el.onclick = () => {
       if (this.testing) return
       this.testing = true
@@ -43,7 +43,7 @@ export class Meter {
     this.#shown += gap
     if (this.#shown < 500) return
     this.#shown = 0
-    this.el.textContent = `${this.about}\n${Math.round((1000 * this.#n) / this.#sum)} к/с, худший ${Math.round(this.#worst)} мс, чёткость ${ratio.toFixed(2)}`
+    this.el.textContent = `${this.about()}\n${Math.round((1000 * this.#n) / this.#sum)} к/с, худший ${Math.round(this.#worst)} мс, чёткость ${ratio.toFixed(2)}`
     if (this.#sum > 5000) this.#n = this.#sum = this.#worst = 0
   }
 
@@ -69,6 +69,6 @@ export class Meter {
     if (this.#index + 1 < this.trials.length) return this.#start(this.#index + 1)
     this.#n = this.#sum = this.#worst = 0
     this.testing = false
-    this.el.textContent = [`${this.about}, чёткость ${ratio.toFixed(2)}`, ...this.#report].join('\n')
+    this.el.textContent = [`${this.about()}, чёткость ${ratio.toFixed(2)}`, ...this.#report].join('\n')
   }
 }

@@ -10,7 +10,7 @@ import {painted, showLoading} from './loading'
 import {makeHash, newSecret, nextSecret, parseHash} from './link'
 import {Net, type Talk} from './net'
 import {sound} from './sound'
-import {graphics, setGraphics} from './scene/level'
+import {graphics, probing, setGraphics} from './scene/level'
 import {load, recent, save, type Saved, type Table} from './store'
 
 const app = document.querySelector<HTMLElement>('#app')!
@@ -277,10 +277,15 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
   const session: NonNullable<typeof current> = {net, stop, board: null}
   let panels: ResizeObserver | null = null
   signal.addEventListener('abort', () => panels?.disconnect())
-  const openBoard = async (intro: boolean, title: string) => {
-    const loading = showLoading($('#slot'), title)
+  const openBoard = async (intro: boolean, title: string, loading = showLoading($('#slot'), title), again = false): Promise<void> => {
     await painted()
-    const board = await makeBoard({game, me, canMove, onMove, onEnd, intro, meter, onSlow: relight, progress: loading.progress})
+    // Пока телефон не проверен, полоса идёт не до конца: доску, возможно, придётся открыть ещё раз
+    const from = again ? 0.6 : 0
+    const part = !again && probing() ? 0.6 : 1 - from
+    const board = await makeBoard({
+      game, me, canMove, onMove, onEnd, intro, meter, onSlow: relight,
+      progress: (done, step) => loading.progress(from + part * done, again ? 'Навожу красоту' : step)
+    })
     if (signal.aborted) return board.dispose()
     session.board = board
     loading.under(board.el)
@@ -292,8 +297,14 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     panels.observe($('#top'))
     panels.observe($('#bottom'))
     update()
-    await board.ready?.()
+    const redo = await board.ready?.()
     if (signal.aborted) return
+    if (redo) {
+      session.board = null
+      board.dispose()
+      board.el.remove()
+      return openBoard(intro, title, loading, true)
+    }
     loading.close()
     if (board.setInsets) sound.enter()
   }

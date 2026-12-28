@@ -29,8 +29,8 @@ export type BoardOptions = {
 export interface BoardView {
   readonly el: HTMLElement
   render(): void
-  /** Всё нарисовано хотя бы раз, можно показывать */
-  ready?(): Promise<void>
+  /** Всё нарисовано хотя бы раз, можно показывать. true: сначала открыть доску заново, графика выбрана другая */
+  ready?(): Promise<boolean>
   setInsets?(top: number, bottom: number): void
   dispose(): void
 }

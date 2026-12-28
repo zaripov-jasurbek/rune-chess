@@ -12,7 +12,7 @@ import {reflections} from './shine'
 import {painted} from '../loading'
 import {sound, type Voices} from '../sound'
 import {Dust, Grit, Sparks} from './particles'
-import {chipName, graphics, markSlow, Pace, nextSharp, setSharp, STEP, wantLite} from './level'
+import {chipName, goal, graphics, Ladder, markSlow, Pace, plan, probing, RUNGS, settle} from './level'
 import {Meter} from './meter'
 import {nearestStatue, resolveTap, squareToXZ, xzToSquare} from './pick'
 import {Debris} from './shatter'
@@ -24,7 +24,7 @@ import {Footing, Scars, Wisps} from './traces'
 
 type Tween = {t: number; time: number; step: (k: number) => void; end?: () => void}
 /** Подготовка за экраном загрузки: warm делает шаг и отвечает, сколько готово */
-type Opening = {warm: () => number; done: () => void}
+type Opening = {warm: () => number; done: (again: boolean) => void}
 type Mark = 'select' | 'move' | 'capture' | 'last' | 'check'
 
 const ease = (k: number) => k * k * (3 - 2 * k)
@@ -94,8 +94,10 @@ export class Board3D implements BoardView {
   #time = 0
   #yaw = 0
   #shake = 0
-  /** Лёгкая графика для слабых телефонов */
-  #lite: boolean
+  /** Ступени лёгкой графики */
+  #ladder: Ladder | null = null
+  /** Сколько секунд на доске тихо */
+  #still = 0
   #ratio: number
   #pace = new Pace()
   /** Высокая графика не успевает: ждём конца хода и просим лёгкую */
@@ -122,9 +124,11 @@ export class Board3D implements BoardView {
 
   private constructor(private o: BoardOptions, figures: Awaited<ReturnType<typeof loadFigures>>) {
     this.el.className = 'board3d'
-    const lite = (this.#lite = wantLite(chipName()))
+    // Без экрана загрузки (инструменты) мерить некогда: там графика высокая, если не выбрана другая
+    const lite = plan() === 'lite' || (plan() === 'probe' && !!o.progress)
+    if (lite) this.#ladder = new Ladder()
     const r = (this.#renderer = new THREE.WebGLRenderer({antialias: lite, powerPreference: 'high-performance'}))
-    this.#ratio = Math.min(devicePixelRatio, lite ? nextSharp() : 2)
+    this.#ratio = Math.min(devicePixelRatio, this.#ladder ? RUNGS[this.#ladder.rung]!.sharp : 2)
     this.#shine = reflections(r)
     this.#factory = new StatueFactory(figures, this.#shine.texture, lite)
     r.setPixelRatio(this.#ratio)
@@ -179,16 +183,18 @@ export class Board3D implements BoardView {
     this.#resize = new ResizeObserver(() => this.#layout())
     this.#resize.observe(this.el)
     const warm = this.#warm()
-    if (o.progress) this.#opening = {warm, done: () => {}}
-    else setTimeout(function next() { if (warm() < 1) setTimeout(next, 120) }, 600)
+    if (o.progress) this.#opening = {warm, done: () => {}} // туман и лучи пока видны: их шейдеры тоже надо приготовить
+    else if (this.#ladder) this.#tune(this.#ladder.rung)
+    if (!o.progress) setTimeout(function next() { if (warm() < 1) setTimeout(next, 120) }, 600)
     if (o.meter) this.#meter = this.#makeMeter()
     this.#raf = requestAnimationFrame(this.#frame)
   }
 
+  /** true: телефон проверен, доску надо открыть заново с другой графикой */
   ready() {
-    return new Promise<void>(done => {
+    return new Promise<boolean>(done => {
       if (this.#opening) this.#opening.done = done
-      else done()
+      else done(false)
     })
   }
 
@@ -200,7 +206,7 @@ export class Board3D implements BoardView {
       for (const o of off) o.visible = false
       return () => { for (const o of off) o.visible = true }
     }
-    const meter = new Meter(`${chipName()}, ${this.#lite ? 'лёгкая' : 'высокая'}`, [
+    const meter = new Meter(() => `${chipName(this.#renderer.getContext())}, ${this.#ladder ? `лёгкая, ступень ${this.#ladder.rung + 1} из ${RUNGS.length}` : 'высокая'}`, [
       ['как сейчас', () => () => {}],
       ['без новых теней', () => { meter.shadows = false; return () => { meter.shadows = true } }],
       ['без фигур', hide(['фигуры'])],
@@ -316,7 +322,7 @@ export class Board3D implements BoardView {
   #frame = (now: number) => {
     this.#raf = requestAnimationFrame(this.#frame)
     const busy = this.#tweens.size > 0 || this.#intro > 0 || this.#yaw !== 0 || this.#zoom.k > 0 || this.#shake > 0 || this.#debris.alive || this.#dust.object.visible || this.#grit.object.visible || this.#wisps.object.visible
-    const gap = now - this.#last
+    const gap = Math.max(0, now - this.#last)
     // В покое хватает 30 кадров: телефон меньше греется.
     if (!busy && !this.#meter?.testing && gap < 30) return
     this.#last = now
@@ -346,11 +352,19 @@ export class Board3D implements BoardView {
     else if (busy) this.#adapt(gap)
     if (this.#tired && !busy && !this.#meter?.testing && !this.el.querySelector('.promo')) { // выбор превращения не прерываем
       this.#tired = false
-      markSlow()
-      this.o.onSlow?.()
-      return
+      if (!this.#ladder) {
+        markSlow()
+        this.o.onSlow?.()
+        return
+      }
+      this.#ladder.drop()
+      this.#tune(this.#ladder.rung)
     }
     this.#meter?.frame(gap, busy, this.#ratio)
+    this.#still = busy ? 0 : this.#still + dt
+    // Пока соперник думает и на доске тихо, примеряем следующую ступень графики
+    if (this.#ladder?.ready && this.#still > 0.8 && !this.#meter?.testing && !this.o.canMove() && !this.o.game.over)
+      this.#ladder.climb(r => this.#tune(r), goal => this.#measure(goal, 200))
 
     const moved = this.#tweens.size > 0
     for (const t of this.#tweens) {
@@ -363,7 +377,7 @@ export class Board3D implements BoardView {
       }
     }
     // Слабому телефону хватает теней через кадр, но последний кадр движения пропускать нельзя
-    if ((moved || this.#tweens.size || this.#debris.alive) && (!this.#lite || this.#tick++ % 2 || !this.#tweens.size)) this.#renderer.shadowMap.needsUpdate = true
+    if ((moved || this.#tweens.size || this.#debris.alive) && (!this.#ladder || RUNGS[this.#ladder.rung]!.shade || this.#tick++ % 2 || !this.#tweens.size)) this.#renderer.shadowMap.needsUpdate = true
     // Обломкам нужны короткие шаги, иначе пролетят сквозь доску
     for (let left = dt; left > 0; left -= 0.05) this.#debris.update(Math.min(left, 0.05), this.#plough?.root.position)
     for (const s of this.#statues.values()) if (s.update(this.#time)) this.#renderer.shadowMap.needsUpdate = true
@@ -408,22 +422,64 @@ export class Board3D implements BoardView {
     const part = warm()
     this.o.progress?.(0.75 + 0.25 * part, 'Зажигаю огни')
     if (part < 1) return
+    let again = false
+    if (probing()) {
+      if (this.#ladder) this.#tune(this.#ladder.rung)
+      const ms = this.#measure(goal(), 400)
+      again = settle(ms)
+      if (!again) this.#ladder?.begin(ms)
+    }
+    if (this.#ladder) this.#tune(this.#ladder.rung)
     this.#opening = null
-    done()
+    done(again)
   }
 
-  /** Если кадры не успевают, упрощаем картинку, а не плавность */
+  /** Если кадры не успевают, упрощаем картинку, а не плавность. Меняем между ходами, а не посреди боя */
   #adapt(gap: number) {
     if (!this.#pace.add(gap)) return
-    if (!this.#lite && graphics() === 'auto') this.#tired = true
-    else {
-      const least = this.#lite ? 0.8 : 1
-      if (this.#ratio <= least) return
-      this.#ratio = Math.max(least, this.#ratio - (this.#lite ? STEP : 0.35))
-      if (this.#lite) setSharp(this.#ratio)
+    if (this.#ladder || graphics() === 'auto') this.#tired = true
+    else if (this.#ratio > 1) { // высокую выбрали вручную: уступаем только чёткость
+      this.#ratio = Math.max(1, this.#ratio - 0.35)
       this.#sharpen(this.#ratio)
       this.#layout()
     }
+  }
+
+  /** Ставит ступень лёгкой графики */
+  #tune(rung: number) {
+    const {sharp, fine = false, air = false} = RUNGS[rung]!
+    this.#factory.fine = fine
+    this.#temple.air = air
+    const ratio = Math.min(devicePixelRatio, sharp)
+    if (ratio === this.#ratio) return
+    this.#ratio = ratio
+    this.#sharpen(ratio)
+    this.#layout()
+  }
+
+  /**
+   * Сколько мс занимает кадр вместе с тенями. Ждём видеочип: счёт кадров в секунду упирается в экран и запаса не покажет.
+   * В покое чип спит и первые кадры втрое дольше, поэтому держим нагрузку до limit мс и берём лучшее. Быстрее goal: хватит.
+   */
+  #measure(goal: number, limit: number) {
+    const gl = this.#renderer.getContext()
+    const px = new Uint8Array(4)
+    const flush = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+    this.#draw(0)
+    flush()
+    let best = Infinity
+    const start = performance.now()
+    while (best > goal && performance.now() - start < limit) {
+      const from = performance.now()
+      for (let i = 0; i < 3; i++) {
+        this.#renderer.shadowMap.needsUpdate = true
+        this.#draw(0)
+      }
+      flush()
+      best = Math.min(best, (performance.now() - from) / 3)
+    }
+    this.#last = performance.now() // время замера не должно попасть в движение и счёт кадров
+    return best
   }
 
   // ---------- партия ----------
@@ -481,6 +537,7 @@ export class Board3D implements BoardView {
       if (next) this.#animate(next)
       else this.#sync()
       this.#shown = [...moves]
+      this.#ladder?.moved()
       this.#selected = null
     }
     if (!this.o.canMove()) this.#select(null)
