@@ -392,7 +392,7 @@ export class Board3D implements BoardView {
     let again = false
     if (probing()) {
       if (this.#ladder) this.#tune(this.#ladder.rung)
-      const ms = this.#measure(goal(), 400)
+      const ms = this.#measure(goal(), 1200)
       again = settle(ms)
       if (!again) this.#ladder?.begin(ms)
     }
@@ -436,6 +436,7 @@ export class Board3D implements BoardView {
   /**
    * Сколько мс занимает кадр вместе с тенями. Ждём видеочип: счёт кадров в секунду упирается в экран и запаса не покажет.
    * В покое чип спит и первые кадры втрое дольше, поэтому держим нагрузку до limit мс и берём лучшее. Быстрее goal: хватит.
+   * Через 0,4 с втрое медленнее цели: разгон уже не поможет, не держим игрока.
    */
   #measure(goal: number, limit: number) {
     const gl = this.#renderer.getContext()
@@ -445,7 +446,7 @@ export class Board3D implements BoardView {
     flush()
     let best = Infinity
     const start = performance.now()
-    while (best > goal && performance.now() - start < limit) {
+    for (let spent = 0; best > goal && spent < (best > goal * 3 ? Math.min(limit, 400) : limit); spent = performance.now() - start) {
       const from = performance.now()
       for (let i = 0; i < 3; i++) {
         this.#renderer.shadowMap.needsUpdate = true

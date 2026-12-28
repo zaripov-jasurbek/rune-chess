@@ -2,7 +2,7 @@
 export type Graphics = 'auto' | 'high' | 'lite'
 
 const CHOICE = 'rune-chess-graphics'
-const VERDICT = 'rune-chess-verdict'
+const VERDICT = 'rune-chess-level' // первые замеры под именем verdict бывали ошибочны, их не читаем
 const RUNG = 'rune-chess-rung'
 const FAILS = 'rune-chess-fails'
 const read = (key: string) => {
