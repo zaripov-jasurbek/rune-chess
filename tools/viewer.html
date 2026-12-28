@@ -13,7 +13,7 @@ r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth, innerHeight)
 r.shadowMap.enabled = true; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.15
 document.body.append(r.domElement)
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15161a)
-const geo = await loadFigure(q.get('f') ?? 'k', q.has('far'))
+const geo = await loadFigure(q.has('far') ? `/figures/${q.get('f') ?? 'k'}-far.bin` : `/tools/figures/${q.get('f') ?? 'k'}.bin`)
 const dark = q.has('dark')
 // Та же статуя, что в игре: камень, светящиеся камни и надписи. Без них: &plain
 const statue = new StatueFactory(new Map([[q.get('f') ?? 'k', geo]]), reflections(r).texture).make(q.get('f') ?? 'k', dark ? 'b' : 'w')

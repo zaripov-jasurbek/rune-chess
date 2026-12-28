@@ -74,7 +74,7 @@ export const settle = (ms: number): boolean => {
 }
 
 /** Ступени лёгкой графики, от простой к красивой. Всё это меняется на ходу, без новых шейдеров */
-export type Rung = {
+type Rung = {
   /** Чёткость */
   sharp: number
   /** Тени обновляются в каждом кадре, а не через один */
@@ -164,13 +164,6 @@ export class Ladder {
     this.#peak = this.rung - 1
     this.#stand(this.#peak)
   }
-}
-
-/** Настоящее имя видеочипа, без версий драйвера */
-export const chipName = (gl: WebGLRenderingContext | WebGL2RenderingContext): string => {
-  const ext = gl.getExtension('WEBGL_debug_renderer_info')
-  const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
-  return (/^ANGLE \([^,]+, ([^,(]+)/.exec(name)?.[1] ?? name).trim()
 }
 
 /**

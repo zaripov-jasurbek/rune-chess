@@ -8,7 +8,7 @@ await MeshoptEncoder.ready
 for (const who of ['king', 'queen', 'bishop', 'knight', 'pawn']) {
   const {name, arm} = (await import(`./${who}.mjs`)).default
   for (const file of [name, `${name}-far`]) {
-    const url = new URL(`../../public/figures/${file}.bin`, import.meta.url)
+    const url = new URL(`../../${file.endsWith('-far') ? 'public' : 'tools'}/figures/${file}.bin`, import.meta.url)
     const src = new Uint8Array(readFileSync(url))
     const [n, m, va, ib] = new Uint32Array(src.buffer, 0, 4)
     const f = new Float32Array(src.buffer, 16, 6)

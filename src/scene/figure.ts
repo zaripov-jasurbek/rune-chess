@@ -7,8 +7,7 @@ export const CLAY = 0.14
 /** Меняется вместе с видом файла, чтобы браузер не взял старый из памяти */
 const FORMAT = 4
 
-/** Вылепленные фигуры. Если файл не загрузится, вместо него встанет простая фигура. */
-export const SCULPTED = ['p', 'n', 'b', 'r', 'q', 'k'] as const
+const SCULPTED = ['p', 'n', 'b', 'r', 'q', 'k'] as const
 
 /** Какой кусок списка треугольников рисовать: [начало, сколько] */
 export type Detail = Record<'full' | 'small' | 'shade' | 'lite', readonly [number, number]>
@@ -33,7 +32,7 @@ const packed = (g: THREE.BufferGeometry, order: readonly (readonly [number, numb
 }
 
 /** Разбирает файл из tools/sculpt (формат описан в mesh.mjs, функция encode). */
-export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
+const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
   const [n, m, va, ib] = new Uint32Array(data, 0, 4) as unknown as [number, number, number, number]
   const f = new Float32Array(data, 16, 6)
   const raw = new Uint8Array(n * 12)
@@ -91,25 +90,26 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
   return g
 }
 
-/** Не загрузилась фигура: останется простая, игра не ломается. */
+/** Лёгкие копии всех фигур для доски */
 export const loadFigures = async (onEach?: (done: number, all: number) => void) => {
-  let done = 0
   const out = new Map<string, THREE.BufferGeometry>()
   await Promise.all(SCULPTED.map(async name => {
-    try {
-      out.set(name, await loadFigure(name, true))
-    } catch (e) {
-      console.warn('Фигура не загрузилась', name, e)
-    }
-    onEach?.(++done, SCULPTED.length)
+    out.set(name, await loadFigure(`${import.meta.env.BASE_URL}figures/${name}-far.bin?v=${FORMAT}`))
+    onEach?.(out.size, SCULPTED.length)
   }))
   return out
 }
 
-/** far: лёгкая копия для доски. Подробная нужна только крупным планам. */
-export const loadFigure = async (name: string, far = false) => {
-  const r = await fetch(`${import.meta.env.BASE_URL}figures/${name}${far ? '-far' : ''}.bin?v=${FORMAT}`)
-  if (!r.ok) throw new Error(`Фигура ${name}: ${r.status}`)
-  await MeshoptDecoder.ready
-  return decodeFigure(await r.arrayBuffer())
+/** Связь на телефоне бывает рваной, поэтому пробуем трижды. Не вышло: игра откроет плоскую доску */
+export const loadFigure = async (url: string, tries = 3): Promise<THREE.BufferGeometry> => {
+  try {
+    const r = await fetch(url)
+    if (!r.ok) throw new Error(`${url}: ${r.status}`)
+    await MeshoptDecoder.ready
+    return decodeFigure(await r.arrayBuffer())
+  } catch (e) {
+    if (tries < 2) throw e
+    await new Promise(done => setTimeout(done, 700))
+    return loadFigure(url, tries - 1)
+  }
 }

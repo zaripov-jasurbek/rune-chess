@@ -1,5 +1,4 @@
 import type {Color} from 'chess.js'
-import QRCode from 'qrcode'
 import {Board, type BoardOptions, type BoardView} from './board'
 import {showDeal} from './deal'
 import {type EndScreen, showEnd} from './end'
@@ -18,10 +17,6 @@ const query = new URLSearchParams(location.search)
 const relayOnly = query.has('relay')
 const flat = query.has('flat')
 const page = location.origin + location.pathname + (relayOnly ? '?relay' : flat ? '?flat' : '')
-
-/** Адрес у себя помнит и счётчик кадров, в приглашение он не попадает */
-const meter = query.has('fps')
-const here = page + (meter ? (page.includes('?') ? '&fps' : '?fps') : '')
 
 /** 3D загружаем отдельно, чтобы меню открывалось сразу. */
 const makeBoard = async (o: BoardOptions): Promise<BoardView> => {
@@ -58,7 +53,7 @@ const describe = ({color, moves, end}: Saved): Recent => ({
 
 function home(note = '') {
   leave()
-  history.replaceState(null, '', here)
+  history.replaceState(null, '', page)
   // Нетронутую партию показываем одну, последнюю: остальные это случайные нажатия, они вытесняли бы настоящие
   const games = recent().filter((g, i, all) => g.moves.length || i === all.findIndex(x => !x.moves.length)).slice(0, 3)
   app.innerHTML = homeHtml(games.map(describe), note, flat ? null : graphics())
@@ -107,7 +102,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
   persist()
   // В адресе остаётся ссылка с цветом соперника: её безопасно переслать.
   // У гостя адрес свой, чтобы «Открыть в Safari» из Telegram сохранило место.
-  history.replaceState(null, '', here + makeHash({secret, color: guest ? me : other(me), moves: []}))
+  history.replaceState(null, '', page + makeHash({secret, color: guest ? me : other(me), moves: []}))
 
   /** Моё предложение ничьей ждёт ответа */
   const offered = () => !game.over && offerStands(offer, me, game.moves.length)
@@ -283,7 +278,7 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     const from = again ? 0.6 : 0
     const part = !again && probing() ? 0.6 : 1 - from
     const board = await makeBoard({
-      game, me, canMove, onMove, onEnd, intro, meter, onSlow: relight,
+      game, me, canMove, onMove, onEnd, intro, onSlow: relight,
       progress: (done, step) => loading.progress(from + part * done, again ? 'Навожу красоту' : step)
     })
     if (signal.aborted) return board.dispose()
@@ -384,9 +379,9 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     const url = invite()
     if (url !== drawnFor) {
       drawnFor = url
-      void QRCode.toCanvas($<HTMLCanvasElement>('#qr'), url, {margin: 3, width: 440, errorCorrectionLevel: 'L'})
-        .then(() => { $('#qr').removeAttribute('style'); $('#qr').hidden = false })
-        .catch(() => { $('#qr').hidden = true }) // очень длинная партия не влезает в QR
+      void import('qrcode').then(m => { if (url === drawnFor && !signal.aborted) return m.default.toCanvas($<HTMLCanvasElement>('#qr'), url, {margin: 3, width: 440, errorCorrectionLevel: 'L'}) })
+        .then(() => { if (signal.aborted) return; $('#qr').removeAttribute('style'); $('#qr').hidden = false })
+        .catch(() => { if (!signal.aborted) $('#qr').hidden = true }) // очень длинная партия не влезает в QR
     }
   }
   function update() {

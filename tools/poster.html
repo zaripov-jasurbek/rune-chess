@@ -73,7 +73,7 @@ const r = new THREE.WebGLRenderer({antialias: true, alpha: true, preserveDrawing
 r.setPixelRatio(1); r.setSize(960, 1200)
 r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25
 r.shadowMap.enabled = true
-const make = new StatueFactory(new Map([['k', await loadFigure('k')]]), reflections(r).texture)
+const make = new StatueFactory(new Map([['k', await loadFigure('/tools/figures/k.bin')]]), reflections(r).texture)
 for (const color of ['w', 'b']) {
   const set = new THREE.Scene()
   const s = make.make('k', color)
@@ -96,7 +96,7 @@ for (const color of ['w', 'b']) {
 
 // ---- фигуры целиком: выбор при превращении пешки и король на экране итога ----
 const KINDS = ['q', 'r', 'b', 'n', 'k']
-const full = new StatueFactory(new Map(await Promise.all(KINDS.map(async t => [t, await loadFigure(t)]))), reflections(r).texture)
+const full = new StatueFactory(new Map(await Promise.all(KINDS.map(async t => [t, await loadFigure(`/tools/figures/${t}.bin`)]))), reflections(r).texture)
 r.setSize(840, 1200)
 for (const type of KINDS) for (const color of ['w', 'b']) {
   const set = new THREE.Scene()

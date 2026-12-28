@@ -77,9 +77,6 @@ export class Temple {
     this.#embers = this.#makeEmbers()
   }
 
-  get hall() {
-    return this.#hall.root
-  }
   /** Туман и лучи в зале */
   set air(on: boolean) {
     this.#hall.air = on
