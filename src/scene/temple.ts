@@ -67,11 +67,11 @@ export class Temple {
   #time = {value: 0}
 
   /** env: что отражается в мраморе и золоте */
-  constructor(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer, factory: StatueFactory) {
-    this.#board(me, env, renderer)
-    this.#hall = new Hall(me, factory, env, this.#flame)
+  constructor(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer, factory: StatueFactory, lite = false) {
+    this.#board(me, env, renderer, lite)
+    this.#hall = new Hall(me, factory, env, this.#flame, lite)
     this.root.add(this.#hall.root)
-    this.#lights()
+    this.#lights(me, lite)
     this.#embers = this.#makeEmbers()
   }
 
@@ -79,13 +79,13 @@ export class Temple {
     return this.#hall.root
   }
 
-  #board(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer) {
+  #board(me: Color, env: THREE.Texture, renderer: THREE.WebGLRenderer, lite: boolean) {
     const table = makeTable(me, env, renderer)
     table.name = 'доска'
     this.root.add(table)
 
     // Скала под доской сужается и уходит во тьму
-    const rock = livingRock(this.#time)
+    const rock = livingRock(this.#time, lite)
     const pillar = new THREE.CylinderGeometry(6.3, 2.6, 16, 4, 14).rotateY(Math.PI / 4)
     const p = pillar.getAttribute('position') as THREE.BufferAttribute
     for (let i = 0; i < p.count; i++) {
@@ -102,23 +102,32 @@ export class Temple {
     this.root.add(col)
   }
 
-  #lights() {
-    this.root.add(new THREE.HemisphereLight(0x7387b0, 0x16263f, 0.5))
+  #lights(me: Color, lite: boolean) {
+    // Без четырёх огней и второго холодного света их отблеск заменяет рассеянный
+    this.root.add(lite ? new THREE.HemisphereLight(0xa08c80, 0x2a2a38, 0.9) : new THREE.HemisphereLight(0x7387b0, 0x16263f, 0.5))
     // Главный свет это прожектор с мягким краем: он падает только на доску, поэтому зал остаётся в полутьме
     const key = new THREE.SpotLight(0xffdcb0, 3.1, 0, 0.36, 0.45, 0)
     key.position.set(-12, 16.5, 3.4)
     key.castShadow = true
-    key.shadow.mapSize.set(2048, 2048)
+    key.shadow.mapSize.setScalar(lite ? 1024 : 2048)
     Object.assign(key.shadow.camera, {near: 11, far: 30})
     key.shadow.bias = -0.0006
-    key.shadow.normalBias = 0.025
+    key.shadow.normalBias = lite ? 0.04 : 0.025
     key.shadow.radius = 4
     // Холодный свет сзади очерчивает тёмные статуи
     const rimA = new THREE.DirectionalLight(0x6d9dff, 1.45)
     rimA.position.set(5, 5, -8)
     const rimB = new THREE.DirectionalLight(0x6d9dff, 0.9)
     rimB.position.set(-4, 4, 9)
-    this.root.add(key, key.target, rimA, rimB)
+    this.root.add(key, key.target, rimA)
+    if (lite) {
+      // Один тёплый свет со стороны игрока вместо четырёх огней
+      const front = new THREE.DirectionalLight(0xffc48a, 1.5)
+      front.position.set(1.5, 4, me === 'w' ? 8 : -8)
+      this.root.add(front)
+      return
+    }
+    this.root.add(rimB)
     for (const [x, z, seed] of [[-5.6, -5.2, 0], [5.6, -5.2, 2.1], [-5.6, 5.2, 4.4], [5.6, 5.2, 1.2]] as const) {
       const light = new THREE.PointLight(FIRE.light, 20, 12, 1.8)
       light.position.set(x, 2.2, z)

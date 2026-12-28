@@ -9,6 +9,8 @@ window.__THREE_DEVTOOLS__ = new EventTarget()
 __THREE_DEVTOOLS__.addEventListener('observe', e => { if (e.detail.isScene) scene ??= e.detail; else renderer = e.detail })
 let seed = 7
 Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647 // снимки должны повторяться
+// &lite меряет лёгкую графику
+;(await import('/src/scene/level.ts')).setGraphics(q.has('lite') ? 'lite' : 'high')
 const {Board3D} = await import('/src/scene/board3d.ts')
 const {Game} = await import('/src/game.ts')
 // Очередь, а не одно место: кадр просит не только игра, но и расширения браузера

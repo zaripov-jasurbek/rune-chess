@@ -5,10 +5,11 @@ import {showDeal} from './deal'
 import {type EndScreen, showEnd} from './end'
 import {type End, Game, offerStands, other, replay} from './game'
 import {movesHtml, plateHtml, takenHtml} from './hud'
-import {homeHtml, lightHome, type Recent} from './home'
+import {graphicsText, homeHtml, lightHome, type Recent} from './home'
 import {makeHash, newSecret, nextSecret, parseHash} from './link'
 import {Net, type Talk} from './net'
 import {sound} from './sound'
+import {graphics, setGraphics} from './scene/level'
 import {load, recent, save, type Saved, type Table} from './store'
 
 const app = document.querySelector<HTMLElement>('#app')!
@@ -59,10 +60,15 @@ function home(note = '') {
   history.replaceState(null, '', here)
   // Нетронутую партию показываем одну, последнюю: остальные это случайные нажатия, они вытесняли бы настоящие
   const games = recent().filter((g, i, all) => g.moves.length || i === all.findIndex(x => !x.moves.length)).slice(0, 3)
-  app.innerHTML = homeHtml(games.map(describe), note)
+  app.innerHTML = homeHtml(games.map(describe), note, flat ? null : graphics())
   lightHome(app)
   // Пока игрок смотрит на меню, тихо готовим зал: партия откроется быстрее
   if (!flat) setTimeout(() => void import('./scene/board3d').catch(() => {}), 1200)
+  const look = app.querySelector<HTMLButtonElement>('#graphics')
+  if (look) look.onclick = () => {
+    setGraphics(({auto: 'high', high: 'lite', lite: 'auto'} as const)[graphics()])
+    look.textContent = graphicsText(graphics())
+  }
   app.querySelectorAll<HTMLButtonElement>('[data-color]').forEach(b => {
     b.onclick = () => {
       const secret = newSecret()
@@ -268,7 +274,9 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     update()
   }
   const session: NonNullable<typeof current> = {net, stop, board: null}
-  void makeBoard({game, me, canMove, onMove, onEnd, intro: !game.over, meter}).then(board => {
+  let panels: ResizeObserver | null = null
+  signal.addEventListener('abort', () => panels?.disconnect())
+  const openBoard = (intro: boolean) => void makeBoard({game, me, canMove, onMove, onEnd, intro, meter, onSlow: relight}).then(board => {
     if (signal.aborted) return board.dispose()
     session.board = board
     $('#slot').replaceChildren(board.el)
@@ -276,12 +284,20 @@ function play(secret: string, me: Color, table: Table, guest: boolean, conflict 
     if (board.setInsets) sound.enter()
     if (import.meta.env.DEV) Object.assign(window, {board, game})
     // Доска занимает весь экран и держится между панелями интерфейса.
-    const panels = new ResizeObserver(() => board.setInsets?.($('#top').offsetHeight, $('#bottom').offsetHeight))
+    panels?.disconnect()
+    panels = new ResizeObserver(() => board.setInsets?.($('#top').offsetHeight, $('#bottom').offsetHeight))
     panels.observe($('#top'))
     panels.observe($('#bottom'))
-    signal.addEventListener('abort', () => panels.disconnect())
     update()
   })
+  /** Телефон не успевает: открываем ту же партию с лёгкой графикой */
+  const relight = () => {
+    session.board?.dispose()
+    session.board = null
+    $('#slot').innerHTML = '<p id="loading">Настраиваю графику…</p>'
+    setTimeout(() => { if (!signal.aborted) openBoard(false) }, 60) // даём надписи появиться
+  }
+  openBoard(!game.over)
 
   /** Таблички игроков, взятые фигуры и список ходов */
   function plates() {

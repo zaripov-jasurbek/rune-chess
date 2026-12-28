@@ -114,7 +114,7 @@ export class Hall {
   #still = new THREE.Matrix4()
   #lift = new THREE.Vector3()
 
-  constructor(me: Color, factory: StatueFactory, env: THREE.Texture, flame: THREE.Material) {
+  constructor(me: Color, factory: StatueFactory, env: THREE.Texture, flame: THREE.Material, lite = false) {
     const far = me === 'w' ? -1 : 1 // куда по z смотрит игрок
     const foe: Color = me === 'w' ? 'b' : 'w'
     const noise = mist()
@@ -132,6 +132,7 @@ export class Hall {
     haze.position.y = -0.95
     haze.name = 'туман'
     haze.renderOrder = 0.5 // под пламенем и лучами
+    haze.visible = !lite // прозрачный слой на пол-экрана
     this.root.add(haze)
 
     // Печать над туманом: три кольца рун крутятся в разные стороны
@@ -148,14 +149,14 @@ export class Hall {
       this.root.add(ring)
     }
 
-    const rock = stone({color: 0x4a4a55, scale: 0.8, bump: 0.08, crack: 0.25, world: true})
+    const rock = stone({color: 0x4a4a55, scale: 0.8, bump: 0.08, crack: 0.25, world: true, lite})
     const gold = new THREE.MeshStandardMaterial({color: 0xb98a45, roughness: 0.42, metalness: 1, envMap: env, envMapIntensity: 0.9})
     this.#columns(far, rock, gold, flame)
     this.#gate(far, foe, rock, gold, paint(FLAT_VERT, PORTAL, {side: THREE.DoubleSide}, new THREE.Color(TINT[foe])))
-    this.#isles(far, foe, me, env)
+    this.#isles(far, foe, me, env, lite)
 
     // Стражи: те же короли, только великаны из тёмного камня
-    const granite = stone({color: 0x59606f, scale: 2.6, bump: 0.02, crack: 0, ao: true, env, roughness: 0.75, metal: 0x9a835a})
+    const granite = stone({color: 0x59606f, scale: 2.6, bump: 0.02, crack: 0, ao: true, env, roughness: 0.75, metal: 0x9a835a, lite})
     for (const s of [-1, 1]) {
       const g = factory.make('k', foe)
       const body = g.root.children[0] as THREE.Mesh
@@ -273,7 +274,7 @@ export class Hall {
   }
 
   /** Летающие скалы с кристаллами */
-  #isles(far: number, foe: Color, me: Color, env: THREE.Texture) {
+  #isles(far: number, foe: Color, me: Color, env: THREE.Texture, lite: boolean) {
     // x, y, z, размер. z считаем от игрока: плюс это дальняя сторона
     const spots = [
       [-4.6, -2.6, 7.4, 0.75], [4.7, -3.2, 7.9, 0.85], [-1.2, -6.5, 14, 0.9], [4.8, -5, 12.5, 1.1], [-5.2, -5.5, 12, 1.2],
@@ -289,7 +290,7 @@ export class Hall {
       p.setXYZ(i, v.x * k * (v.y < 0 ? 1 + v.y * 0.55 : 1), v.y > 0 ? v.y * 0.28 : v.y * 1.35 * k, v.z * k * (v.y < 0 ? 1 + v.y * 0.55 : 1))
     }
     lump.computeVertexNormals()
-    const isles = new THREE.InstancedMesh(lump, stone({color: 0x4c4a55, scale: 1.4, bump: 0.06, crack: 0.3}), spots.length)
+    const isles = new THREE.InstancedMesh(lump, stone({color: 0x4c4a55, scale: 1.4, bump: 0.06, crack: 0.3, lite}), spots.length)
     const cut = new THREE.CylinderGeometry(0.62, 1, 1.5, 6, 1).toNonIndexed()
     const tip = new THREE.ConeGeometry(0.62, 0.8, 6, 1).translate(0, 1.15, 0).toNonIndexed()
     const crystal = new THREE.BufferGeometry()
@@ -343,8 +344,8 @@ export class Hall {
 }
 
 /** Скала под доской: по трещинам, чем глубже, тем ярче, бежит свет */
-export const livingRock = (time: {value: number}) => {
-  const m = stone({color: 0x3f3e47, scale: 0.9, bump: 0.12, world: true})
+export const livingRock = (time: {value: number}, lite = false) => {
+  const m = stone({color: 0x3f3e47, scale: 0.9, bump: 0.12, world: true, lite})
   const inner = m.onBeforeCompile
   m.onBeforeCompile = (s, r) => {
     inner.call(m, s, r)

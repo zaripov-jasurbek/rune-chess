@@ -5,13 +5,13 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 export const CLAY = 0.14
 
 /** Меняется вместе с видом файла, чтобы браузер не взял старый из памяти */
-const FORMAT = 3
+const FORMAT = 4
 
 /** Вылепленные фигуры. Если файл не загрузится, вместо него встанет простая фигура. */
 export const SCULPTED = ['p', 'n', 'b', 'r', 'q', 'k'] as const
 
 /** Какой кусок списка треугольников рисовать: [начало, сколько] */
-export type Detail = Record<'full' | 'small' | 'shade', readonly [number, number]>
+export type Detail = Record<'full' | 'small' | 'shade' | 'lite', readonly [number, number]>
 
 /** Разбирает файл из tools/sculpt (формат описан в mesh.mjs, функция encode). */
 export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
@@ -44,13 +44,13 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true))
   g.setAttribute('aAo', new THREE.BufferAttribute(ao, 4, true))
   g.setAttribute('aArm', new THREE.BufferAttribute(arm, 1, true))
-  // Упрощённые списки треугольников в хвосте файла (tools/sculpt/lods.mjs): мелкая фигура и тень
+  // Упрощённые списки треугольников в хвосте файла (tools/sculpt/lods.mjs): мелкая фигура, тень, слабый телефон
   const lists = [new Uint32Array(idx.buffer)]
   const tail = 40 + va + ib
   if (data.byteLength > tail) {
-    const h = new DataView(data, tail, 16)
-    let at = tail + 16
-    for (const k of [0, 8]) {
+    const h = new DataView(data, tail, 24)
+    let at = tail + 24
+    for (const k of [0, 8, 16]) {
       const [count, bytes] = [h.getUint32(k, true), h.getUint32(k + 4, true)]
       const out = new Uint8Array(count * 4)
       MeshoptDecoder.decodeIndexBuffer(out, count, 4, new Uint8Array(data, at, bytes))
@@ -65,7 +65,7 @@ export const decodeFigure = (data: ArrayBuffer): THREE.BufferGeometry => {
     from += l.length
     return [from - l.length, l.length] as const
   })
-  g.userData.detail = {full: spans[0]!, small: spans[1]?.[1] ? spans[1] : spans[0]!, shade: spans[2] ?? spans[0]!} satisfies Detail
+  g.userData.detail = {full: spans[0]!, small: spans[1]?.[1] ? spans[1] : spans[0]!, shade: spans[2] ?? spans[0]!, lite: spans[3] ?? spans[0]!} satisfies Detail
   g.setDrawRange(...spans[0]!)
   g.setIndex(new THREE.BufferAttribute(n > 65535 ? wide : new Uint16Array(wide), 1))
   return g

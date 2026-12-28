@@ -1,11 +1,11 @@
-// node tools/sculpt/lods.mjs   ->  дописывает в лёгкие файлы *-far.bin два упрощённых списка треугольников:
-// для мелкой фигуры на экране и для тени. Вершины у всех общие, поэтому файл почти не растёт.
+// node tools/sculpt/lods.mjs   ->  дописывает в лёгкие файлы *-far.bin три упрощённых списка треугольников:
+// для мелкой фигуры на экране, для тени и для слабых телефонов. Вершины у всех общие, поэтому файл почти не растёт.
 import {readFileSync, writeFileSync} from 'node:fs'
 import {MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier} from 'meshoptimizer'
 
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready])
 
-/** Хвост файла: [индексов, байт] для мелкой копии и для тени, затем оба сжатых списка */
+/** Хвост файла: [индексов, байт] для мелкой копии, тени и слабых телефонов, затем все сжатые списки */
 export const addLods = name => {
   const url = new URL(`../../public/figures/${name}-far.bin`, import.meta.url)
   const src = new Uint8Array(readFileSync(url))
@@ -26,12 +26,12 @@ export const addLods = name => {
   // Ладье мелкая копия не нужна: без частых треугольников пропадает плитка на площадке
   const pawn = name === 'p'
   const cut = (triangles, weight, error) => MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, look, 4, [weight, weight, weight, weight], null, triangles * 3, error, [])[0]
-  const parts = [name === 'r' ? [] : cut(pawn ? 5500 : 13000, 0.35, 1), cut(pawn ? 1500 : 3000, 0, 0.02)].map(l => {
+  const parts = [name === 'r' ? [] : cut(pawn ? 5500 : 13000, 0.35, 1), cut(pawn ? 1500 : 3000, 0, 0.02), cut(pawn ? 2800 : name === 'r' ? 7000 : 5000, 0.35, 1)].map(l => {
     const near = new Uint32Array(l)
     return {count: near.length, data: MeshoptEncoder.encodeIndexBuffer(new Uint8Array(near.buffer), near.length, 4)}
   })
   const head = Buffer.from(new Uint32Array(parts.flatMap(p => [p.count, p.data.length])).buffer)
   writeFileSync(url, Buffer.concat([src.subarray(0, 40 + va + ib), head, ...parts.map(p => p.data)]))
-  console.log(name, `${m / 3} -> мелкая ${parts[0].count / 3 || 'нет'}, тень ${parts[1].count / 3}`)
+  console.log(name, `${m / 3} -> мелкая ${parts[0].count / 3 || 'нет'}, тень ${parts[1].count / 3}, слабый телефон ${parts[2].count / 3}`)
 }
 if (process.argv[1]?.endsWith('lods.mjs')) for (const name of ['p', 'n', 'b', 'r', 'q', 'k']) addLods(name)

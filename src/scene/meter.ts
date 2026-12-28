@@ -1,10 +1,8 @@
-import type * as THREE from 'three'
-
 /** Проверка: название и что временно выключить. Возвращает, как вернуть обратно */
 type Trial = readonly [name: string, off: () => () => void]
 
-/** Кадры, которые пропускаем после переключения: видеокарта готовит новое */
-const SKIP = 20
+/** Сколько мс пропускаем после переключения: видеокарта готовит новое */
+const SKIP = 1000
 /** Сколько длится один замер, мс */
 const SPAN = 2500
 
@@ -15,7 +13,6 @@ export class Meter {
   testing = false
   /** Перерисовывать ли тени в каждом кадре проверки, как во время хода */
   shadows = true
-  #gpu: string
   #n = 0
   #sum = 0
   #worst = 0
@@ -25,13 +22,9 @@ export class Meter {
   #undo: (() => void) | null = null
   #report: string[] = []
 
-  constructor(renderer: THREE.WebGLRenderer, private trials: readonly Trial[]) {
-    const gl = renderer.getContext()
-    const ext = gl.getExtension('WEBGL_debug_renderer_info')
-    const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
-    this.#gpu = (/^ANGLE \([^,]+, ([^,(]+)/.exec(name)?.[1] ?? name).trim() // без версий драйвера
+  constructor(private about: string, private trials: readonly Trial[]) {
     this.el.className = 'meter'
-    this.el.textContent = this.#gpu + '\nсделай ход или нажми для проверки'
+    this.el.textContent = this.about + '\nсделай ход или нажми для проверки'
     this.el.onclick = () => {
       if (this.testing) return
       this.testing = true
@@ -50,7 +43,7 @@ export class Meter {
     this.#shown += gap
     if (this.#shown < 500) return
     this.#shown = 0
-    this.el.textContent = `${this.#gpu}\n${Math.round((1000 * this.#n) / this.#sum)} к/с, худший ${Math.round(this.#worst)} мс, чёткость ${ratio.toFixed(2)}`
+    this.el.textContent = `${this.about}\n${Math.round((1000 * this.#n) / this.#sum)} к/с, худший ${Math.round(this.#worst)} мс, чёткость ${ratio.toFixed(2)}`
     if (this.#sum > 5000) this.#n = this.#sum = this.#worst = 0
   }
 
@@ -63,7 +56,10 @@ export class Meter {
   }
 
   #trial(gap: number, ratio: number) {
-    if (this.#skip-- > 0) return
+    if (this.#skip > 0) {
+      this.#skip -= gap
+      return
+    }
     this.#n++
     this.#sum += gap
     if (this.#sum < SPAN) return
@@ -73,6 +69,6 @@ export class Meter {
     if (this.#index + 1 < this.trials.length) return this.#start(this.#index + 1)
     this.#n = this.#sum = this.#worst = 0
     this.testing = false
-    this.el.textContent = [`${this.#gpu}, чёткость ${ratio.toFixed(2)}`, ...this.#report].join('\n')
+    this.el.textContent = [`${this.about}, чёткость ${ratio.toFixed(2)}`, ...this.#report].join('\n')
   }
 }

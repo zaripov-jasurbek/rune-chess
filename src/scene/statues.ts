@@ -50,7 +50,7 @@ const solid = (g: G): G => {
 const COUNT = 12
 const SOLID_U = (0.5 - 0.12) / COUNT
 
-type Shape = {body: G; runes: G; height: number; sculpted?: true}
+type Shape = {body: G; runes: G; height: number; sculpted?: true; lite?: boolean}
 
 /** Лента рун на постаменте вылепленных фигур, размеры из tools/sculpt/parts.mjs */
 const clayBand = (type: PieceSymbol): [Pt, Pt] => {
@@ -275,7 +275,9 @@ export class Statue {
       mesh.onBeforeRender = (r, _, camera) => {
         const far = camera.position.distanceTo(this.root.position) * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360)
         const pixels = (shape.height * this.root.scale.y * r.domElement.height) / 2 / far
-        shape.body.setDrawRange(...(this.#moving || pixels > SMALL ? detail.full : detail.small))
+        const near = this.#moving || pixels > SMALL
+        // У слабого телефона стоящие фигуры проще
+        shape.body.setDrawRange(...(shape.lite ? (near ? detail.small : detail.lite) : near ? detail.full : detail.small))
       }
       this.#contour.onBeforeRender = () => shape.body.setDrawRange(...detail.shade) // контуру, как и тени, нужен только силуэт
       mesh.onBeforeShadow = () => shape.body.setDrawRange(...detail.shade)
@@ -412,8 +414,8 @@ export class StatueFactory {
   /** Камень свой у каждого вида: отличается блеск металла */
   readonly #clay = new Map<string, {stone: THREE.MeshStandardMaterial; look: StoneOptions}>()
   /** env: что отражается в металле */
-  constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map(), env: THREE.Texture | null = null) {
-    const clay = {scale: 2.6, bump: 0.02, crack: 0, ao: true, env}
+  constructor(private sculpted: ReadonlyMap<string, THREE.BufferGeometry> = new Map(), env: THREE.Texture | null = null, private lite = false) {
+    const clay = {scale: 2.6, bump: 0.02, crack: 0, ao: true, env, lite}
     this.#clayLook = {
       w: {...clay, color: 0xd6cbb2, roughness: 0.55, metal: 0xffbe4e, rim: 0x3a2a14},
       b: {...clay, color: 0x27304a, roughness: 0.36, metal: 0xe4ecff, rim: 0x4a6aa8}
@@ -438,7 +440,7 @@ export class StatueFactory {
       grounded(body, body.boundingBox!.max.y)
       const runes = glowParts(type, band(clayBand(type)), SOLID_U)
       crowned(runes, type)
-      s = {body, runes, height: body.boundingBox!.max.y, sculpted: true}
+      s = {body, runes, height: body.boundingBox!.max.y, sculpted: true, lite: this.lite}
     } else s = BUILD[type]()
     this.#shapes.set(type, s)
     return s

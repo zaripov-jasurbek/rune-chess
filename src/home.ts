@@ -3,6 +3,7 @@ import wide from './menu/hall-wide.webp'
 import kingB from './menu/king-b.webp'
 import kingW from './menu/king-w.webp'
 import type {Color} from 'chess.js'
+import type {Graphics} from './scene/level'
 
 /** Партия в списке: чей цвет и что в ней сейчас */
 export type Recent = {color: Color; status: string}
@@ -14,8 +15,10 @@ const plate = (c: Color, label: string) => `
   </button>`
 const flames = [1, 2, 3].map(i => `<i class="flame f${i}"></i>`).join('')
 
+export const graphicsText = (g: Graphics) => `Графика: ${{auto: 'авто', high: 'высокая', lite: 'лёгкая'}[g]}`
+
 /** Главный экран: кадр настоящего зала (снят в tools/poster.html), поверх него живой свет и кнопки. */
-export const homeHtml = (games: readonly Recent[], note: string) => `
+export const homeHtml = (games: readonly Recent[], note: string, look: Graphics | null = null) => `
   <section class="home">
     <div class="view" aria-hidden="true" style="--tall:url(${tall});--wide:url(${wide})">
       <div class="shot">
@@ -33,6 +36,7 @@ export const homeHtml = (games: readonly Recent[], note: string) => `
       ${games.length ? '<h2>Недавние партии</h2><div class="recent">' : ''}
       ${games.map((g, i) => `<button data-game="${i}"><i class="frame"></i><i class="medal ${g.color}"></i><span>${g.status}</span><small>${g.color === 'w' ? 'за белых' : 'за чёрных'}</small></button>`).join('')}
       ${games.length ? '</div>' : ''}
+      ${look ? `<button id="graphics">${graphicsText(look)}</button>` : ''}
     </div>
   </section>`
 

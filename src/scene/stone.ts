@@ -16,6 +16,14 @@ ${FBM}
 uniform float uCrack;
 float crackLine = 1.; // расстояние до трещины, пригодится скале под доской
 float stoneHeight(vec3 p){
+  #ifdef LITE
+    #ifdef CRACKED
+      crackLine = abs(n3(p * 1.3 + 11.) - .5);
+      return mix(.5, n3(p * 3.), .5) - smoothstep(.035, .0, crackLine) * uCrack;
+    #else
+      return .5;
+    #endif
+  #endif
   float h = mix(.5, fbm(p * 3.), .75);
   #ifdef CRACKED
     crackLine = abs(fbm(p * 1.3 + 11.) - .5);
@@ -43,6 +51,8 @@ export type StoneOptions = {
   rim?: THREE.ColorRepresentation
   /** Жар на сколах расколотой фигуры, общий для всех её кусков */
   heat?: {value: THREE.Color}
+  /** Для слабых телефонов: без зерна и рельефа, шум проще */
+  lite?: boolean
   /** Гнущийся камень: для фигуры, которая сейчас ходит или бьёт */
   bend?: Bend
 }
@@ -95,7 +105,7 @@ export const bendShadow = (b: Bend) => {
 }
 
 /** Старый камень: пятна, рельеф и трещины считаются в шейдере, без загрузки текстур. */
-export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, metal = 0xffffff, env = null, rim = 0, heat, bend}: StoneOptions) => {
+export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 0.4, world = false, ao = false, metal = 0xffffff, env = null, rim = 0, heat, lite = false, bend}: StoneOptions) => {
   const m = new THREE.MeshStandardMaterial({color, roughness, metalness: 0.04, envMap: env, envMapIntensity: 0.9})
   m.onBeforeCompile = s => {
     s.uniforms.uCrack = {value: crack}
@@ -115,10 +125,10 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
         #endif
         vStone = (modelMatrix * sp).xyz;` : 'vStone = position;'}${ao ? 'vAo = aAo;' : ''}`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${crack ? '#define CRACKED' : ''}\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal, uRim;' : ''}${heat ? 'uniform vec3 uHeat;' : ''}\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\n${crack ? '#define CRACKED' : ''}\n${lite ? '#define LITE' : ''}\nuniform vec2 uStone;\n${ao ? 'varying vec3 vAo; uniform vec3 uMetal, uRim;' : ''}${heat ? 'uniform vec3 uHeat;' : ''}\n${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float sh = stoneHeight(vStone * uStone.x);
-        ${ao ? `// Зерно видно только вблизи, издали они рябили бы
+        ${ao && !lite ? `// Зерно видно только вблизи, издали они рябили бы
         vec3 gp = vStone * 120.;
         float near = 1. - smoothstep(.25, .8, length(fwidth(gp)));
         float grain = near > 0. ? (n3(gp) * .6 + n3(gp * 2.3) * .4 - .5) * near : 0.;
@@ -132,7 +142,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${ao ? '\nroughnessFactor = mix(roughnessFactor, .34, metal);' : ''}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>${ao ? '\nmetalnessFactor = mix(metalnessFactor, 1., metal);' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        {
+        ${lite ? '' : `{
           vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
           float hx = dFdx(sh) * uStone.y, hy = dFdy(sh) * uStone.y;
           vec3 r1 = cross(dy, normal), r2 = cross(normal, dx);
@@ -141,7 +151,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
           // Грань меньше пикселя: рельеф не считаем, иначе вылетают белые точки
           float size = dot(bent, bent);
           if (abs(det) > 1e-12 && size > 1e-24) normal = bent / sqrt(size);
-        }`)
+        }`}`)
       // Камень сам не светится. Одна бракованная точка на ребре иначе раздувается свечением во вспышку.
       .replace('#include <opaque_fragment>', `
         ${ao ? `// Делить на длину нормали нельзя без запаса: на тонкой кромке она нулевая, и «не число» свечение разносит на весь экран
@@ -171,7 +181,7 @@ export const stone = ({color, scale = 3, bump = 0.05, roughness = 0.85, crack = 
     addBend(m, bend)
     m.side = THREE.DoubleSide // за отведённой рукой видно нутро статуи
   }
-  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}${!!crack}${!!heat}`
+  m.customProgramCacheKey = () => `stone${world}${ao}${!!bend}${!!crack}${!!heat}${lite}`
   return m
 }
 
